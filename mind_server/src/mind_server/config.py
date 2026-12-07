@@ -1,0 +1,74 @@
+"""Strict operator configuration; all paths belong to its directory."""
+import json
+import re
+from pathlib import Path
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+from typing import Literal
+
+Domain = Literal['world', 'social', 'spatial', 'self', 'task', 'system']
+
+
+class Strict(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True)
+
+
+class Session(Strict):
+    model: str
+    session: str
+    wake: int = Field(ge=0)
+
+
+class Bind(Strict):
+    host: Literal['127.0.0.1', '::1']
+    port: int = Field(ge=1, le=65535)
+
+
+class Paths(Strict):
+    ledgers: str
+    install: str
+    state: str
+
+
+class Layers(Strict):
+    L1: bool
+    L2: bool
+    L3: bool
+
+
+class Limits(Strict):
+    max_inline_bytes: int = Field(ge=0)
+    recall_per_call: int = Field(gt=0)
+    recall_per_wake: int = Field(gt=0)
+
+
+class Channel(Strict):
+    domain: list[Domain]
+    own: bool
+
+
+class Config(Strict):
+    agent: str
+    session: Session
+    bind: Bind
+    paths: Paths
+    layers: Layers
+    limits: Limits
+    channels: dict[str, Channel]
+
+    @model_validator(mode='after')
+    def safe_names_and_channels(self):
+        if not re.fullmatch(r'[A-Za-z0-9_-]+', self.agent):
+            raise ValueError('agent must be a single safe directory name')
+        for name in ('model_report', 'memory'):
+            if name in self.channels and self.channels[name].own:
+                raise ValueError(f'{name} must set own: false; its observations are external')
+        return self
+
+
+def load_config(path):
+    path = Path(path).resolve()
+    config = Config.model_validate(json.loads(path.read_text(encoding='utf-8')))
+    for name, value in config.paths.model_dump().items():
+        setattr(config.paths, name, str((path.parent / value).resolve()))
+    return config

@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=75,<83"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mind-server"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = ["mcp>=1.29,<2", "jsonschema>=4.20,<5"]
+
+[project.optional-dependencies]
+test = ["pytest>=8,<9", "pytest-asyncio>=0.24,<2", "build>=1.2,<2"]
+
+[project.scripts]
+mind-server = "mind_server.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
