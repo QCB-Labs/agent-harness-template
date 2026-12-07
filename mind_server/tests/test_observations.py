@@ -91,6 +91,14 @@ async def test_bad_digest_schema(config, digest):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('args', [{'raw': 42}, {'raw': None}, {'bytes_ref': None}, {'raw': 'x', 'domain': None},
+                                 {'raw': 'x', 'domain': 'self'}, {'bytes_ref': {'sha256': 'a' * 64, 'path': '../x'}}])
+async def test_invalid_tool_types(config, args):
+    result = await MindServer(config).call_tool('observe', args)
+    assert result['failed_check'] == 'schema'
+
+
+@pytest.mark.asyncio
 async def test_missing_mismatch_and_escape(config, tmp_path):
     server = MindServer(config)
     digest = 'a' * 64

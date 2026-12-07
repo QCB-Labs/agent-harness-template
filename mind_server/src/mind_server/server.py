@@ -24,6 +24,10 @@ class MindServer(FastMCP):
         tools = await super().list_tools()
         for tool in tools:
             tool.inputSchema['additionalProperties'] = False
+            for property_schema in tool.inputSchema.get('properties', {}).values():
+                if 'anyOf' in property_schema:
+                    property_schema['anyOf'] = [option for option in property_schema['anyOf'] if option.get('type') != 'null']
+                    property_schema.pop('default', None)
         return tools
 
     def observe(self, raw: str | None = None, bytes_ref: BytesRef | None = None,
