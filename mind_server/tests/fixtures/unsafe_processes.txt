@@ -1,0 +1,23 @@
+import subprocess as sp
+from subprocess import run as launch, Popen, call, check_call, check_output
+import asyncio as aio
+from asyncio import create_subprocess_exec as exec_async, create_subprocess_shell as shell_async
+import os as operating
+from os import system as command, popen as pipe, spawnv as spawn
+sp.run(['x'])
+Popen(['x'])
+call(['x'])
+check_call(['x'])
+check_output(['x'])
+launch(['x'])
+aio.create_subprocess_exec('x')
+aio.create_subprocess_shell('x')
+exec_async('x')
+shell_async('x')
+operating.system('x')
+operating.popen('x')
+operating.spawnl(0, 'x')
+command('x')
+pipe('x')
+spawn(0, 'x', [])
+sp.run(['x'], stdin=None)
