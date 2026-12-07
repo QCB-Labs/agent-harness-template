@@ -1,0 +1,91 @@
+import asyncio
+import json
+import os
+from pathlib import Path
+import socket
+import subprocess
+import sys
+import time
+
+import pytest
+from mcp import ClientSession
+from mcp.client.streamable_http import streamable_http_client
+from mind_server.config import load_config
+from mind_server.server import MindServer
+
+
+@pytest.mark.parametrize('host', ['0.0.0.0', '192.168.0.1', 'localhost', '::'])
+def test_nonloopback(config_path, host):
+    data = json.loads(config_path.read_text())
+    data['bind']['host'] = host
+    config_path.write_text(json.dumps(data))
+    with pytest.raises(ValueError, match='127.0.0.1'):
+        load_config(config_path)
+
+
+def test_identity_clock_and_hidden_flags(config):
+    server = MindServer(config)
+    from datetime import datetime, timezone
+    before = datetime.now(timezone.utc)
+    result = server.whoami()
+    assert set(result) == {'agent', 'session', 'wake', 'clock'}
+    assert (result['agent'], result['session'], result['wake']) == (config.agent, config.session.session, config.session.wake)
+    assert before <= datetime.fromisoformat(result['clock']) <= datetime.now(timezone.utc)
+    assert json.loads(server.audit_path.read_text().splitlines()[-1])['startup'] == config.layers.model_dump()
+
+
+def test_operator_status(config_path, config):
+    result = subprocess.run([sys.executable, '-c', 'from mind_server.cli import main; main()', '--config', str(config_path), 'status'],
+                            stdin=subprocess.DEVNULL, capture_output=True, text=True, check=True)
+    assert json.loads(result.stdout)['layers'] == config.layers.model_dump()
+
+
+@pytest.mark.asyncio
+async def test_installed_wheel_http(tmp_path, config_path):
+    package = Path(__file__).parents[1]
+    wheel_dir = tmp_path / 'wheels'
+    subprocess.run([sys.executable, '-m', 'pip', 'wheel', '--disable-pip-version-check', '--no-deps', '-w', str(wheel_dir), str(package)],
+                   stdin=subprocess.DEVNULL, capture_output=True, check=True)
+    env_dir = tmp_path / 'fresh'
+    subprocess.run([sys.executable, '-m', 'venv', str(env_dir)], stdin=subprocess.DEVNULL, check=True)
+    python = env_dir / ('Scripts/python.exe' if os.name == 'nt' else 'bin/python')
+    subprocess.run([str(python), '-m', 'pip', 'install', '--disable-pip-version-check', str(next(wheel_dir.glob('*.whl')))],
+                   stdin=subprocess.DEVNULL, capture_output=True, check=True)
+    unrelated = tmp_path / 'unrelated'
+    unrelated.mkdir()
+    data = json.loads(config_path.read_text())
+    with socket.socket() as sock:
+        sock.bind(('127.0.0.1', 0))
+        data['bind']['port'] = sock.getsockname()[1]
+    config_path.write_text(json.dumps(data))
+    executable = python.with_name('mind-server.exe' if os.name == 'nt' else 'mind-server')
+    with (tmp_path / 'server.log').open('w') as log:
+        process = subprocess.Popen([str(executable), '--config', str(config_path)], cwd=unrelated,
+                                   stdin=subprocess.DEVNULL, stdout=log, stderr=log)
+        try:
+            deadline = time.monotonic() + 30
+            while True:
+                try:
+                    with socket.create_connection(('127.0.0.1', data['bind']['port']), timeout=.2):
+                        break
+                except OSError:
+                    assert process.poll() is None, (tmp_path / 'server.log').read_text()
+                    assert time.monotonic() < deadline
+                    await asyncio.sleep(.1)
+            async with streamable_http_client(f"http://127.0.0.1:{data['bind']['port']}/mcp") as (read, write, _):
+                async with ClientSession(read, write) as client:
+                    await client.initialize()
+                    answer = await client.call_tool('whoami', {})
+                    assert not answer.isError
+                    identity = answer.structuredContent
+                    assert identity['agent'] == data['agent']
+                    assert set(identity) == {'agent', 'session', 'wake', 'clock'}
+            installed = subprocess.run([str(python), '-c', 'import mind_server; print(mind_server.__path__[0])'],
+                                       stdin=subprocess.DEVNULL, capture_output=True, text=True, check=True)
+            root = Path(installed.stdout.strip())
+            assert not any(p.name in {'ledgers', 'install', 'state', 'config.json'} for p in root.rglob('*'))
+            assert (tmp_path / 'ledgers' / data['agent'] / 'audit.jsonl').exists()
+            assert list(unrelated.iterdir()) == []
+        finally:
+            process.terminate()
+            process.wait(timeout=15)
