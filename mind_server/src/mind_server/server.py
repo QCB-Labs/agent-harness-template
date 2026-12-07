@@ -6,6 +6,8 @@ from jsonschema import validate, ValidationError
 from mcp.server.fastmcp import FastMCP
 from .server_io import utc_now
 from .store import Store, Refused
+from .observations import ingest, BytesRef
+from .config import Domain
 
 
 class MindServer(FastMCP):
@@ -16,6 +18,18 @@ class MindServer(FastMCP):
         super().__init__('mind-server', host=config.bind.host, port=config.bind.port)
         self.store.audit({'at': utc_now(), 'startup': config.layers.model_dump()})
         self.tool()(self.whoami)
+        self.tool()(self.observe)
+
+    async def list_tools(self):
+        tools = await super().list_tools()
+        for tool in tools:
+            tool.inputSchema['additionalProperties'] = False
+        return tools
+
+    def observe(self, raw: str | None = None, bytes_ref: BytesRef | None = None,
+                domain: list[Domain] | None = None) -> dict:
+        return ingest(self.store, channel='model_report', source={'session': self.config.session.session},
+                      raw=raw, bytes_ref=bytes_ref, domain=domain)
 
     def whoami(self) -> dict:
         return {'agent': self.config.agent, 'session': self.config.session.session,
@@ -29,7 +43,9 @@ class MindServer(FastMCP):
                 raise Refused('unknown_tool', 'This tool is not available.')
             schema = dict(tools[name].inputSchema, additionalProperties=False)
             validate(arguments, schema)
-            result = self.whoami()
+            result = self.whoami() if name == 'whoami' else self.observe(**arguments)
+            if name == 'observe':
+                landed.append(result['id'])
         except ValidationError as error:
             result, identifier = self.store.refusal(name, Refused('schema', error.message))
             refused.append(identifier)
