@@ -1,0 +1,90 @@
+"""Append-only JSONL storage. No operation edits an existing record."""
+import hashlib
+import json
+import re
+from pathlib import Path
+from threading import RLock
+
+from .server_io import append_json, utc_now
+
+SERVER_FIELDS = {'id', 'at', 'author', 'used_in', 'authority', 'external_origin', 'lifecycle'}
+
+
+class Refused(ValueError):
+    def __init__(self, check, reason, what='Supply a valid observation.'):
+        self.check, self.reason, self.what = check, reason, what
+        super().__init__(reason)
+
+
+def record_id(record, prefix):
+    canonical = json.dumps({k: v for k, v in record.items() if k != 'id'},
+                           sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode('utf-8')
+    return prefix + hashlib.sha256(canonical).hexdigest()[:16]
+
+
+class Store:
+    def __init__(self, config):
+        self.config = config
+        self.root = Path(config.paths.ledgers) / config.agent
+        self.lock = RLock()
+        self.root.mkdir(parents=True, exist_ok=True)
+        for path in self.root.glob('*.jsonl'):
+            self._validate_header(path)
+
+    def _validate_header(self, path):
+        with path.open('r', encoding='utf-8') as stream:
+            try:
+                header = json.loads(next(stream))
+            except (StopIteration, ValueError) as error:
+                raise ValueError(f'invalid ledger header: {path.name}') from error
+        if (header.get('kind') != 'ledger_header' or header.get('schema_version') != 1
+                or header.get('ledger') != path.stem):
+            raise ValueError(f'unsupported schema_version or ledger header: {path.name}')
+
+    def ledger(self, name):
+        if not re.fullmatch(r'[a-z_]+', name):
+            raise ValueError('invalid ledger name')
+        path = self.root / f'{name}.jsonl'
+        if path.exists():
+            self._validate_header(path)
+        else:
+            append_json(path, {'kind': 'ledger_header', 'schema_version': 1,
+                               'ledger': name, 'created_at': utc_now()})
+        return path
+
+    def append(self, ledger, record, prefix):
+        with self.lock:
+            path = self.ledger(ledger)
+            identifier = record_id(record, prefix)
+            with path.open(encoding='utf-8') as stream:
+                if any(json.loads(line).get('id') == identifier for line in stream):
+                    raise Refused('id_collision', 'An id already exists in this ledger.')
+            record = dict(record, id=identifier)
+            append_json(path, record)
+            return record
+
+    def record(self, caller, *, fields, ledger='observations', prefix='obs_'):
+        if any(key.startswith('claimed_') for key in caller):
+            raise Refused('reserved_field', 'claimed_ fields are reserved for the server.')
+        moved = {('claimed_' + key if key in SERVER_FIELDS else key): value for key, value in caller.items()}
+        # Trusted fields always win; supplied server fields survive only as claims.
+        return self.append(ledger, {**moved, **fields}, prefix)
+
+    def audit(self, entry):
+        with self.lock:
+            append_json(self.ledger('audit'), entry)
+
+    def refusal(self, call, failure):
+        output = {'refused': True, 'failed_check': failure.check,
+                  'reason': failure.reason, 'what_would_pass': failure.what}
+        record = self.append('refusals', {'kind': 'refusal', 'at': utc_now(),
+                             'author': self.config.session.model_dump(),
+                             'content': {'call': call, **{k: v for k, v in output.items() if k != 'refused'}}}, 'ref_')
+        return output, record['id']
+
+    def resolve_blob(self, relative):
+        base = (self.root / 'blobs').resolve()
+        candidate = (self.root / relative).resolve()
+        if not candidate.is_relative_to(base) or candidate == base:
+            raise Refused('invalid_blob', 'Blob path must resolve inside blobs/.')
+        return candidate
