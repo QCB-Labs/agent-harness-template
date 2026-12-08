@@ -18,8 +18,10 @@ def capture(server, **changes):
 
 
 def test_version_one_refused(config):
-    server = MindServer(config)
-    p = server.store.root / 'old.jsonl'
+    from pathlib import Path
+    root = Path(config.paths.ledgers) / config.agent
+    root.mkdir(parents=True)
+    p = root / 'old.jsonl'
     p.write_text(json.dumps(dict(kind='ledger_header', schema_version=1, ledger='old'))+'\n')
     with pytest.raises(ValueError, match='schema_version'):
         Store(config)
@@ -195,3 +197,26 @@ async def test_recent_wake_order_preview_and_limit(config):
     blob=(await server.call_tool('observe',{'raw':'large'}))['id']
     newest=(await server.call_tool('recent_observations',{'limit':1}))[0]
     assert newest['id']==blob and newest['preview']=='<blob>' and newest['tool']=='model_report'
+
+
+@pytest.mark.asyncio
+async def test_union_duplicate_links_and_durability(config,monkeypatch):
+    from mind_server import server_io
+    config.layers.L2=True
+    server=MindServer(config)
+    a=capture(server,channel='subagent:fixture')['id']
+    b=capture(server)['id']
+    real=server_io.os.fsync
+    syncs=[]
+    def fsync(fd):
+        syncs.append(fd)
+        real(fd)
+    monkeypatch.setattr(server_io.os,'fsync',fsync)
+    per=(await server.call_tool('propose',proposal('percept',[a,b,b])))['id']
+    assert len(rows(server,'links'))==3 and len({r['id'] for r in rows(server,'links')})==3
+    assert len(syncs)>=5
+    before={p.name:p.read_bytes() for p in server.store.root.glob('*.jsonl')}
+    belief=(await server.call_tool('propose',proposal('belief',[per])))['id']
+    assert rows(server,'beliefs')[-1]['carried_types']==['direct_observation','subagent_report']
+    assert rows(server,'beliefs')[-1]['id']==belief
+    assert all((server.store.root/name).read_bytes().startswith(data) for name,data in before.items())

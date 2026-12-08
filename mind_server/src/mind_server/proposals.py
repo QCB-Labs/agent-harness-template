@@ -1,5 +1,6 @@
 """T4 proposal validation and append-only evidence links."""
 from typing import Literal
+from datetime import datetime, timedelta
 from jsonschema import validate, ValidationError
 from .config import Domain
 from .store import SERVER_FIELDS, Refused
@@ -109,8 +110,8 @@ def propose(store, kind, record):
         if 'provenance_channel' in claims:
             fields['claimed_provenance_channel'] = claims.pop('provenance_channel')
         landed = store.record(claims, fields=fields, ledger=ledger, prefix=prefix)
-        for ref in record['derived_from']:
-            link = {'kind':'link','from':landed['id'],'to':ref_id(ref),'at':landed['at']}
+        for index, ref in enumerate(record['derived_from']):
+            link = {'kind':'link','from':landed['id'],'to':ref_id(ref),'at':(datetime.fromisoformat(landed['at']) + timedelta(microseconds=index)).isoformat()}
             if isinstance(ref, dict):
                 link['card'] = ref['card']
             store.append('links',link,'lnk_')

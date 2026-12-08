@@ -34,3 +34,24 @@ Executed on Python 3.14. Each mutation was applied, its test group run, and the 
 Total: 26 test groups, 47 parameter instances deliberately failed. The initial attempt with a missing temporary parent directory was discarded; these results come from the corrected run.
 
 The process-check mutation inserts an unreachable unsafe launch into package source; it is detected statically and never executed. Production source contains no process launches.
+
+
+## Brief 65: T4 fail-once (Python 3.14)
+
+Each production mutation ran its named test group, then original bytes were restored in a finally block. Every parameter instance failed, with no passing instances or setup errors. Logs and runner are in scratch-brief65.
+
+| Test | Deliberate break | Result |
+|---|---|---|
+| `test_version_one_refused` | store.py: `!= 2` ? `!= 1` | 1 failed in 1.02s |
+| `test_ingest_permissions` | observations.py: `Refused('ingest_not_allowed'` ? `Refused('broken'` | 3 failed in 1.10s |
+| `test_effective_subagent_and_cards` | observations.py: `source['kind'] = 'subagent'` ? `source['kind'] = 'self'` | 1 failed in 1.05s |
+| `test_chain_and_claims` | proposals.py: `carried_types=sorted({r['provenance']['type'] for r in roots})` ? `carried_types=[]` | 1 failed in 1.24s |
+| `test_proposal_refusals` | proposals.py: `Refused('schema'` ? `Refused('broken'`, `Refused('reserved_field'` ? `Refused('broken'`, `Refused('not_built'` ? `Refused('broken'`, `Refused('unknown_record'` ? `Refused('broken'`, `Refused('no_chain'` ? `Refused('broken'`, `Refused('operator_ruling_unsigned'` ? `Refused('broken'`; server.py: `Refused('schema', error.message)` ? `Refused('broken', error.message)` | 12 failed in 1.92s |
+| `test_delivery_and_card_gate` | proposals.py: `Refused('not_delivered'` ? `Refused('broken'`, `Refused('card_not_in_observation'` ? `Refused('broken'` | 5 failed in 1.74s |
+| `test_ruling_and_layer_and_direct_chain` | proposals.py: `Refused('layer_disabled'` ? `Refused('broken'` | 1 failed in 1.00s |
+| `test_inspect_branching` | queries.py: `if key in seen:` ? `if False:` | 1 failed in 1.20s |
+| `test_inspect_refusals` | queries.py: `Refused('bad_depth'` ? `Refused('broken'`, `Refused('unknown_record'` ? `Refused('broken'` | 3 failed in 1.21s |
+| `test_recent_wake_order_preview_and_limit` | queries.py: `current[:limit]` ? `current[:0]` | 1 failed in 1.28s |
+| `test_union_duplicate_links_and_durability` | proposals.py: `timedelta(microseconds=index)` ? `timedelta(microseconds=0)` | 1 failed in 1.15s |
+
+Total: 11 groups, 30 parameter instances. Initial version-test mutation passed because an unrelated version-2 audit header masked the defect; fixture isolated and all groups rerun. A runner summary check initially matched the word error in source excerpts; corrected to inspect only the pytest summary. Neither rejected run is counted.
