@@ -7,19 +7,25 @@ from .config import load_config
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--config', required=True)
-    parser.add_argument('command', nargs='?', choices=['status', 'pin-foundation'])
+    parser.add_argument('command', nargs='?', choices=['status', 'pin-foundation', 'accept-findings'])
     args = parser.parse_args()
     try:
         config = load_config(args.config)
     except (ValueError, OSError) as error:
         parser.error(str(error))
-    if args.command == 'pin-foundation':
+    if args.command in ('pin-foundation', 'accept-findings'):
         from pathlib import Path
         from .writer import WriterLock
         from .foundation import pin_foundation
         try:
             with WriterLock(Path(config.paths.ledgers) / config.agent):
-                print(json.dumps(pin_foundation(config)))
+                if args.command == 'pin-foundation':
+                    output = pin_foundation(config)
+                else:
+                    from types import SimpleNamespace
+                    from .wake import accept_findings
+                    output = accept_findings(SimpleNamespace(config=config, root=(Path(config.paths.ledgers) / config.agent).resolve()))
+                print(json.dumps(output))
         except (OSError, ValueError) as error:
             parser.error(str(error))
         return

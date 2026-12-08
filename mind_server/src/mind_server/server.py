@@ -19,12 +19,14 @@ class MindServer(FastMCP):
         self.config = config
         self.store = Store(config)
         from .state import recover
-        if not self.store.integrity_failed and not self.store.integrity_findings:
+        if not self.store.integrity_failed and all(f.get('status') == 'accepted' for f in self.store.integrity_findings):
             recover(self.store)
         self.audit_path = Path(config.paths.ledgers) / config.agent / 'audit.jsonl'
         super().__init__('mind-server', host=config.bind.host, port=config.bind.port)
         if not self.store.integrity_failed:
             self.store.audit({'at': utc_now(), 'startup': config.layers.model_dump()})
+        from .wake import snapshot
+        self.store.post_startup_snapshot = snapshot(self.store)
         self.tool()(self.seal)
         self.tool()(self.whoami)
         self.tool()(self.observe)
@@ -36,6 +38,7 @@ class MindServer(FastMCP):
         self.tool()(self.resolve)
         self.tool()(self.thread_close)
         self.tool()(self.commitment_close)
+        self.resource('mind://manifest')(self._manifest_text)
         self.resource('mind://foundation')(self._foundation_text)
         self.resource('mind://threads/open')(self._threads_text)
         self.resource('mind://commitments/open')(self._commitments_text)
@@ -99,13 +102,9 @@ class MindServer(FastMCP):
     def whoami(self) -> dict:
         result = {'agent': self.config.agent, 'session': self.config.session.session,
                   'wake': self.config.session.wake, 'clock': utc_now()}
-        from .foundation import view
-        findings = list(self.store.integrity_findings)
-        foundation = view(self.store)
-        if foundation['error']:
-            findings.append(dict(kind='foundation', reason=foundation['error']))
-        if findings:
-            result.update(findings=findings, passed=False)
+        from .wake import check
+        checked = check(self.store)
+        result.update(findings=checked['findings'], passed=checked['passed'])
         return result
 
     def resolve(self, winner: str, loser: str, reason: str) -> dict:
@@ -127,6 +126,17 @@ class MindServer(FastMCP):
     def open_commitments(self) -> dict:
         from .resources import open_records
         return self._open_resource('commitment')
+
+    def manifest(self) -> dict:
+        from .sealing import manifests
+        def reader():
+            rows = manifests(self.store)
+            return dict(manifest=rows[-1] if rows else None, check=getattr(self.store, 'wake_check', None))
+        return self._integrity_resource('mind://manifest', reader)
+
+    def _manifest_text(self) -> str:
+        from .budgets import serialize
+        return serialize(self.manifest())
 
     def foundation(self) -> dict:
         from .foundation import view
@@ -199,6 +209,9 @@ class MindServer(FastMCP):
                 result = seal(self.store, **arguments, landed=landed)
             else:
                 result = getattr(self, name)(**arguments)
+            if name == 'whoami':
+                landed.extend(getattr(self.store, 'check_landed', []))
+                self.store.check_landed = []
             if name == 'recall' and 'null_token' in result:
                 landed.append(self.store.issued_tokens[result['null_token']]['id'])
             if name in ['observe', 'propose', 'resolve', 'thread_close', 'commitment_close']:

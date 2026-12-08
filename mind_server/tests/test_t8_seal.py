@@ -58,7 +58,7 @@ async def test_partial_keep_refusal(config):
     del bad['record']['content']['default_if_untouched']
     answer = await server.call_tool('seal', dict(keep=[good, bad], learned='words', not_owed='NONE', checked='promises'))
     assert answer['failed_check'] == 'keep_refused' and 'keep[1]' in answer['reason'] and 'no_default' in answer['reason']
-    assert not (server.store.root / 'manifests.jsonl').exists()
+    assert not rows(server, 'manifests')
     assert len(rows(server, 'threads')) == 1
     audit = rows(server, 'audit')[-1]
     assert audit['landed'] == [rows(server, 'threads')[0]['id']]

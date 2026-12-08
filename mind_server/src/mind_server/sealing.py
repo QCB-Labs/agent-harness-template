@@ -60,7 +60,7 @@ def seal_observation(store, manifest, drained, recovered=False):
 def seal(store, keep, learned, not_owed, checked=None, emergency=False, landed=None):
     landed = [] if landed is None else landed
     with store.lock:
-        if store.integrity_failed:
+        if store.integrity_failed or (store.integrity_findings and not getattr(store, 'accepted', None)):
             raise Refused('integrity_failed', 'Repair the ledgers before sealing.')
         if any(m['wake'] == store.config.session.wake for m in manifests(store)):
             raise Refused('already_sealed', 'A manifest already seals this wake.')
@@ -82,7 +82,7 @@ def seal(store, keep, learned, not_owed, checked=None, emergency=False, landed=N
             landed.append(result['id'])
             landed.extend(link['id'] for link in all_records(store)[1] if link['from'] == result['id'])
         closing = dict(learned=learned, not_owed=not_owed, checked=checked, kept=kept, emergency=emergency)
-        manifest = checkpoint(store, store.config.session.wake, closing)
+        manifest = checkpoint(store, store.config.session.wake, closing, accepted=getattr(store, 'accepted', None))
         landed.append(manifest['id'])
         observation = seal_observation(store, manifest, drained)
         landed.append(observation['id'])

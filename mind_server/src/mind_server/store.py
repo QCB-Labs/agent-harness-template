@@ -27,14 +27,29 @@ def record_id(record, prefix):
 class Store:
     def __init__(self, config):
         self.config = config
-        self.root = Path(config.paths.ledgers) / config.agent
+        self.root = (Path(config.paths.ledgers) / config.agent).resolve()
         from .writer import WriterLock
         self.writer = WriterLock(self.root)
         self.lock = RLock()
+        try:
+            self._initialize()
+        except BaseException:
+            self.close()
+            raise
+
+    def _initialize(self):
+        config = self.config
         from .integrity import check_bytes, state_file
         self.integrity_findings, self.manifests = check_bytes(self)
+        self.expected_ledgers = set(self.manifests[-1]['ledgers']) if self.manifests else set()
         self.integrity_failed = False
-        from .state import read_state
+        from .wake import snapshot
+        self.startup_snapshot = snapshot(self)
+        from .integrity import required_findings
+        required = required_findings(self)
+        if required:
+            self.integrity_findings.extend(required)
+            self.integrity_failed = True
         # Startup retains T7's strict parsing rule, even for damaged canaries.
         from .state import ledger_rows
         try:
@@ -47,15 +62,18 @@ class Store:
                 raise
             self.integrity_failed = True
             self.integrity_findings.append(dict(kind='parse_failure', reason=str(error)))
+        if self.integrity_failed:
             state_file(self, 'integrity', dict(findings=self.integrity_findings, passed=False))
             return
         from .foundation import initialize as initialize_foundation
         initialize_foundation(self)
         from .canaries import initialize
         initialize(self)
-        self.ledger('tokens')
-        self.ledger('links')
-        self.ledger('events')
+        for name in ('tokens', 'links', 'events'):
+            if name not in self.expected_ledgers or (self.root / (name + '.jsonl')).exists():
+                self.ledger(name)
+        self.ledger('audit')
+        self.ledger('manifests')
         self.issued_tokens = {}
 
     def close(self):
@@ -67,9 +85,11 @@ class Store:
                 header = json.loads(next(stream))
             except (StopIteration, ValueError) as error:
                 raise ValueError(f'invalid ledger header: {path.name}') from error
+        if isinstance(header, dict) and type(header.get('schema_version')) is int and header['schema_version'] != 5:
+            raise ValueError(f'unsupported schema_version: {path.name}')
         if (not isinstance(header, dict) or header.get('kind') != 'ledger_header' or header.get('schema_version') != 5
                 or header.get('ledger') != path.stem):
-            raise ValueError(f'unsupported schema_version or ledger header: {path.name}')
+            raise ValueError(f'invalid ledger header: {path.name}')
 
     def ledger(self, name):
         if not re.fullmatch(r'[a-z_]+', name):
@@ -79,7 +99,7 @@ class Store:
             self._validate_header(path)
         else:
             from .canaries import registered
-            if registered(self, name):
+            if registered(self, name) or name in self.expected_ledgers:
                 raise OSError('Registered ledger is missing: ' + name)
             append_json(path, {'kind': 'ledger_header', 'schema_version': 5,
                                'ledger': name, 'created_at': utc_now()})

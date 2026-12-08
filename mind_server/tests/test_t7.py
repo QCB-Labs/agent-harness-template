@@ -205,7 +205,7 @@ async def test_proposal_contests_transport_and_durability(config,monkeypatch):
     from mcp.shared.memory import create_connected_server_and_client_session
     async with create_connected_server_and_client_session(server._mcp_server) as client:
         resources=await client.list_resources()
-        assert len(resources.resources)==3
+        assert len(resources.resources)==4
         answer=await client.read_resource('mind://threads/open')
         assert json.loads(answer.contents[0].text)['entries']==[]
         assert json.loads(answer.contents[0].text)['omitted']==0
