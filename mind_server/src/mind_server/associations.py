@@ -56,3 +56,60 @@ def link(store, source, target, typ=None, reason=None):
         return dict(id=landed['id'], at=landed['at'])
 
 
+def preview(record):
+    content = record.get('content', {})
+    if record['kind'] == 'observation':
+        if content.get('missing'):
+            return '<missing>'
+        if 'bytes_ref' in content:
+            return '<blob>'
+        return content.get('raw', '<missing>')[:80]
+    return next((content[k][:80] for k in ('statement','reading','text','question','what','decision')
+                 if isinstance(content.get(k), str) and content[k]), '')
+
+
+from .wake_budget import budgeted
+
+
+@budgeted('associate')
+def associate(store, identifier, rels=None, depth=2):
+    if not store.config.layers.L2:
+        raise Refused('layer_disabled', 'L2 reads are disabled.')
+    if type(depth) is not int or not 1 <= depth <= 3:
+        raise Refused('bad_depth', 'Depth must be between 1 and 3.')
+    if rels is not None and (not isinstance(rels, list) or any(not isinstance(r,str) or r not in TYPES for r in rels)):
+        raise Refused('bad_type', 'Choose about, from, serves or cites.')
+    selected = TYPES if rels is None else set(rels)
+    records, links = read_state(store)
+    records = {k:r for k,r in records.items() if visible(store,r) and r.get('lifecycle') != 'superseded'}
+    if identifier not in records:
+        raise Refused('unknown_record', 'Root must be a live visible record.')
+    adjacency = {}
+    for edge in links:
+        a,b = edge['from'],edge['to']
+        if edge['type'] in selected and a in records and b in records:
+            adjacency.setdefault(a,[]).append((b,edge,'outgoing'))
+            adjacency.setdefault(b,[]).append((a,edge,'incoming'))
+    # Heap order makes the first visit the shortest, then lexicographically
+    # smallest sequence of link ids. No traversal passes a superseded record.
+    import heapq
+    queue = [(0,(),identifier,[identifier],None,None)]
+    seen, labels = set(), []
+    while queue:
+        hops, ids, key, path, edge, direction = heapq.heappop(queue)
+        if key in seen:
+            continue
+        seen.add(key)
+        if hops:
+            row = records[key]
+            labels.append(dict(id=key,kind=row['kind'],at=row['at'],lifecycle=row.get('lifecycle','active'),
+                               type=edge['type'],direction=direction,hops=hops,strength=0.5**(hops-1),
+                               reason=edge['reason'],path=path,preview=preview(row)))
+        if hops < depth:
+            for other, edge, direction in adjacency.get(key,[]):
+                if other not in seen:
+                    heapq.heappush(queue,(hops+1,ids+(edge['id'],),other,path+[other],edge,direction))
+    labels.sort(key=lambda l:l['id'])
+    labels.sort(key=lambda l:l['at'],reverse=True)
+    labels.sort(key=lambda l:l['strength'],reverse=True)
+    return dict(**{'from':identifier},labels=labels,left_out=0)

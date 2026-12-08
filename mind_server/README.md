@@ -1,6 +1,6 @@
 # Mind server
 
-Independent Python 3.12+ package for T1 through T9a: loopback MCP identity, durable observations, proposals and evidence-chain inspection.
+Independent Python 3.12+ package for T1 through T11 (excluding T9b and T10): loopback MCP identity, durable observations, proposals and evidence-chain inspection.
 
 Install from this repository at a reviewed, full 40-character commit:
 
@@ -25,7 +25,7 @@ external origin. Other own channels are configured explicitly.
 `whoami` reports agent, session, wake, a UTC clock and the cached wake-check result. `observe` accepts exactly
 one of `raw` and `bytes_ref` (a lowercase SHA-256 digest), plus an optional domain
 list. Large text is stored verbatim as UTF-8 in immutable, hash-named blobs.
-Observations, refusals and audit entries use append-only JSONL with schema 6
+Observations, refusals and audit entries use append-only JSONL with schema 7
 headers. Success follows flush and fsync. Refusals remain durable with L1 off.
 No tool reads the audit or changes existing observations. Layer flags are visible
 only in the startup audit and operator status output.
@@ -50,7 +50,7 @@ through the chain; rulings are decisions with no evidence authority or type.
 hops. `recent_observations(limit=20)` returns this wake's newest observations
 with status and 80-character previews. Reads do not update stored records.
 
-Schema versions 1 through 5 are rejected; no migration is provided. The example
+Schema versions 1 through 6 are rejected; no migration is provided. The example
 ingest permissions are for fixtures only. Authenticated ingress validates channel
 and source-kind permissions after applying the subagent wrapper. T9a supplies
 server capture; no live client adapter is included.
@@ -85,7 +85,7 @@ cap cannot hold a record, as required by BUILD-SPEC section 5. At a nearly spent
 wake, inspect may return `record: null` and count the root in `left_out`.
 Tool and resource text share the same JSON serializer. It permits trailing JSON
 whitespace at digit-width boundaries so self-inclusive byte counts converge.
-Association and harness wiring remain future work.
+Harness wiring remains future work.
 
 T5 validation (2026-12-08): package 104 passed on Python 3.14 and 3.12
 (baseline 91 each); template 1928 passed, 1 skipped, 5 xfailed on Python 3.14.
@@ -130,7 +130,7 @@ T8 adds wake integrity and sealing, independent of L1?L3. The server holds an OS
 lock on `<ledgers>/<agent>/.writer.lock` for its lifetime; another server or a
 writing operator command using the same ledgers refuses, even with a different
 state path. The OS releases the lock on process death. In-process appends remain
-serialized. Schema 6 is required; this release provides no migration.
+serialized. Schema 7 is required; this release provides no migration.
 
 Set `foundation.path` to an operator-owned UTF-8 identity file (relative paths
 resolve beside config). Only a genuine first install pins its raw-byte SHA-256
@@ -253,3 +253,31 @@ versus201 on each at Step0 (+76). The template suite ran once on3.14:
 fail-once evidence, including isolated production mutations and observed edge
 regressions; see tests/FAIL-ONCE.md and SCRATCH/REPORT-70.md. No live capture
 client, hook, Antigravity transcript reader, T10+ work, push or merge is included.
+
+
+T11 adds `link(from, to, type, reason)` and `associate(id, rels?, depth=2)`.
+Both require L2. Link types are `about`, `from`, `serves`, and `cites`.
+`from` permits commitment to thread; `serves` permits thread/commitment to
+thread/commitment/ruling; the other two permit any visible record endpoints.
+Internal status, token, canary, torn, manifest, audit and link rows cannot be
+endpoints. Self links are refused. A reason is required. Identity depends on
+from/to/type, with null card/index; repeats return `duplicate: true` without
+appending a link. A commitment citing a thread also gets a server-written
+`from` link, repaired at startup after an interrupted write.
+
+Associate walks typed links in both directions, excluding superseded records
+entirely. Depth is 1–3. First-hop strength is 1.0, then 0.5 and 0.25.
+The best path is shortest, then the smallest sequence of link IDs; its last
+edge supplies type, reason and direction (`outgoing` or `incoming` relative
+to that step). Path includes the root. Labels rank by strength, newest at,
+then ascending ID. Accessibility is not built and is not read. The answer is
+`{from, labels, left_out, bytes, wake_bytes_left}`. Each label includes ID,
+kind, at, lifecycle, type, direction, hops, strength, reason, path and an
+80-character preview. Inspect supplies full records.
+
+`limits.associate_entries` defaults to 20 at every depth. The same call byte
+cap and wake byte allowance as other readers apply; associate does not consume
+recall's record allowance. Retrieval changes only the audit and budget state.
+Typed links are never evidence: inspect/used_in, provenance and origin walks,
+and evidence-link recovery use only derived_from. Schema 6 is refused; there
+are no migrations or live-ledger changes in this ticket.

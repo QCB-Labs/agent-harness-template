@@ -35,6 +35,7 @@ class MindServer(FastMCP):
         self.tool()(self.propose)
         self.tool()(self.inspect)
         self.tool(name='link')(self.link)
+        self.tool()(self.associate)
         self.tool()(self.recall)
         self.tool()(self.read_blob)
         self.tool()(self.recent_observations)
@@ -94,6 +95,11 @@ class MindServer(FastMCP):
     def link(self, source: str, to: str, reason: str, type: object = None) -> dict:
         from .associations import link
         return link(self.store, source, to, type, reason)
+
+    def associate(self, id: str, rels: list[str] | None = None, depth: int = 2) -> dict:
+        """Follow typed links, ranked by strength then recency (no accessibility)."""
+        from .associations import associate
+        return associate(self.store, id, rels, depth)
 
     def inspect(self, id: str, depth: int = 1) -> dict:
         return inspect(self.store, id, depth)

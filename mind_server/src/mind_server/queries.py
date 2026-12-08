@@ -15,6 +15,8 @@ def inspect(store, identifier, depth):
             raise Refused('unknown_record','Record does not exist.')
         forward = {}
         for link in links:
+            if link['type'] != 'derived_from':
+                continue
             forward.setdefault(link['to'], []).append(link)
         def folded(key):
             return dict(records[key], used_in=list(dict.fromkeys(l['from'] for l in forward.get(key, []))))

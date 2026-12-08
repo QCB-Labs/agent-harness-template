@@ -66,8 +66,8 @@ def pack(store, answer, mode, data):
         answer.update(record=None, back=[], forward=[], left_out=len(candidates))
         omitted = 'left_out'
     else:
-        key = 'records' if mode == 'recall' else 'entries'
-        omitted = 'left_out' if mode == 'recall' else 'omitted'
+        key = 'labels' if mode == 'associate' else 'records' if mode == 'recall' else 'entries'
+        omitted = 'left_out' if mode in ('recall', 'associate') else 'omitted'
         candidates = [(key, v) for v in answer[key]]
         answer[omitted] += len(candidates)
         answer[key] = []
@@ -78,6 +78,8 @@ def pack(store, answer, mode, data):
     if answer['bytes'] > cap:
         raise spent(store, data)
     for key, item in candidates:
+        if mode == 'associate' and count >= limits.associate_entries:
+            break
         if (mode == 'recall' and count >= left) or (mode == 'inspect' and count >= limits.inspect_entries):
             break
         if mode == 'recall' or (mode == 'inspect' and key == 'record'):

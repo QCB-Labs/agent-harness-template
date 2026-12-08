@@ -42,6 +42,7 @@ class Limits(Strict):
     recall_per_wake: int = Field(gt=0)
     answer_bytes: int = Field(default=20000, gt=0)
     wake_bytes: int = Field(default=48000, gt=0)
+    associate_entries: int = Field(default=20, gt=0)
     inspect_entries: int = Field(default=50, gt=0)
     inspect_bytes: int = Field(default=16000, gt=0)
 

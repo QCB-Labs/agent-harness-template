@@ -26,7 +26,8 @@
     "answer_bytes": 20000,
     "wake_bytes": 48000,
     "inspect_entries": 50,
-    "inspect_bytes": 16000
+    "inspect_bytes": 16000,
+    "associate_entries": 20
   },
   "channels": {
     "model_report": {
