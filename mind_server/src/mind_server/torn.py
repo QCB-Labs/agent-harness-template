@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+import tempfile
 from pathlib import Path
 from .server_io import append_json
 
@@ -97,14 +98,19 @@ def repair(store, phase_hook=None):
         directory.mkdir(parents=True, exist_ok=True)
         for (_, fragment), item in zip(tail, ranges):
             destination = directory / f"{path.stem}-{item['offset']}-{item['sha256']}.bin"
+            if destination.exists() and destination.read_bytes() == fragment:
+                continue
+            temporary = None
             try:
-                with destination.open('xb') as stream:
+                with tempfile.NamedTemporaryFile(dir=directory, delete=False) as stream:
+                    temporary = Path(stream.name)
                     stream.write(fragment)
                     stream.flush()
                     os.fsync(stream.fileno())
-            except FileExistsError:
-                if destination.read_bytes() != fragment:
-                    raise ValueError('Existing torn copy has different bytes')
+                os.replace(temporary, destination)
+            finally:
+                if temporary is not None and temporary.exists():
+                    temporary.unlink()
         if phase_hook:
             phase_hook('a')
         if data and not data.endswith(b'\n'):

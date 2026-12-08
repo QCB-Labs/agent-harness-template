@@ -38,6 +38,8 @@ def authenticate(store, authorization):
         keys = json.loads(path.read_bytes())
     except (OSError, ValueError):
         return None
+    if not isinstance(keys, dict) or any(not isinstance(value, str) for value in keys.values()):
+        return None
     return next((name for name, expected in keys.items()
                  if secrets.compare_digest(digest, expected) and name in store.config.ingest.keys), None)
 
@@ -56,47 +58,62 @@ def register(store, key, body):
     atomic(Path(store.config.paths.state) / 'wakes.json', rows)
     return {'wake': wake.wake, 'conversation': wake.conversation}
 
+def blocked(store):
+    return store.integrity_failed or (any(f.get('status') != 'accepted' for f in store.integrity_findings) and not getattr(store, 'accepted', None))
+
 def install(server):
+    import asyncio
     from starlette.responses import JSONResponse
+    server.capture_pending = set()
+
+    def refusal(store, path, failure, body):
+        result, identifier = store.refusal(path, failure)
+        store.audit(dict(at=utc_now(), call=path, input=body, output=result, landed=[], refused=[identifier]))
+        return JSONResponse(result, status_code=403 if failure.check == 'ingest_not_allowed' else 400)
+
     for path in ('/ingest', '/wake'):
         def endpoint_for(path):
             async def endpoint(request):
                 store = server.store
                 with store.lock:
-                    if store.integrity_failed or store.integrity_findings:
+                    if blocked(store):
                         return JSONResponse({'refused': True, 'failed_check': 'integrity_failed'}, status_code=503)
                     key = authenticate(store, request.headers.get('authorization'))
                     if key is None:
-                        store.audit(dict(at=utc_now(), call=path, output={'failed_check': 'unauthenticated'}, landed=[], refused=[]))
+                        store.audit(dict(at=utc_now(), call=path, input=None, output={'failed_check': 'unauthenticated'}, landed=[], refused=[]))
                         return JSONResponse({'failed_check': 'unauthenticated'}, status_code=401)
+                pending = asyncio.get_running_loop().create_future()
+                server.capture_pending.add(pending)
+                try:
                     try:
                         body = await request.json()
+                    except ValueError:
+                        with store.lock:
+                            return refusal(store, path, Refused('schema', 'Invalid JSON.'), None)
+                    with store.lock:
+                        if blocked(store):
+                            return JSONResponse({'failed_check': 'integrity_failed'}, status_code=503)
                         if not isinstance(body, dict) or 'key' in body:
-                            raise Refused('schema', 'Expected an object without key.')
-                    except (ValueError, Refused) as error:
-                        failure = error if isinstance(error, Refused) else Refused('schema', 'Invalid JSON.')
-                        result, identifier = store.refusal(path, failure)
-                        store.audit(dict(at=utc_now(), call=path, output=result, landed=[], refused=[identifier]))
-                        return JSONResponse(result, status_code=400)
-                    if path == '/ingest':
-                        from .observations import ingest
+                            return refusal(store, path, Refused('schema', 'Expected an object without key.'), None)
+                        if path == '/ingest':
+                            from .observations import ingest
+                            try:
+                                result = ingest(store, key=key, **body)
+                            except TypeError:
+                                return refusal(store, path, Refused('schema', 'Unexpected or missing fields.'), body)
+                            except Refused as error:
+                                result = error.response
+                                return JSONResponse(result, status_code=403 if error.check in ('ingest_not_allowed', 'no_self_capture') else 400)
+                            return JSONResponse(result)
                         try:
-                            result = ingest(store, key=key, **body)
-                        except TypeError:
-                            failure = Refused('schema', 'Unexpected or missing fields.')
-                            result, identifier = store.refusal(path, failure)
-                            store.audit(dict(at=utc_now(), call=path, output=result, landed=[], refused=[identifier]))
-                            return JSONResponse(result, status_code=400)
+                            result = register(store, key, body)
                         except Refused as error:
-                            return JSONResponse({'refused': True, 'failed_check': error.check}, status_code=403 if error.check in ('ingest_not_allowed', 'no_self_capture') else 400)
+                            return refusal(store, path, error, body)
+                        store.audit(dict(at=utc_now(), call=path, input=body, output=result, landed=[], refused=[]))
                         return JSONResponse(result)
-                    try:
-                        result = register(store, key, body)
-                    except Refused as error:
-                        result, identifier = store.refusal(path, error)
-                        store.audit(dict(at=utc_now(), call=path, output=result, landed=[], refused=[identifier]))
-                        return JSONResponse(result, status_code=403 if error.check == 'ingest_not_allowed' else 400)
-                    store.audit(dict(at=utc_now(), call=path, output=result, landed=[], refused=[]))
-                    return JSONResponse(result)
+                finally:
+                    server.capture_pending.discard(pending)
+                    if not pending.done():
+                        pending.set_result(None)
             return endpoint
         server.custom_route(path, methods=['POST'])(endpoint_for(path))

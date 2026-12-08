@@ -75,7 +75,7 @@ def write_observation(store, *, channel, source, raw=None, bytes_ref=None, domai
         if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != ref.sha256:
             raise Refused('invalid_blob', 'Blob must exist and match its SHA-256 digest.')
         content = {'bytes_ref': {'sha256': ref.sha256, 'path': 'blobs/' + ref.sha256}}
-    if cards is not None:
+    if cards is not None and status != 'missing_result':
         content['cards'] = cards
     provenance_type = 'subagent_report' if channel.startswith('subagent:') else 'direct_observation'
     fields = {'kind': 'observation', 'at': utc_now(), 'author': config.session.model_dump(),
@@ -93,29 +93,42 @@ def write_observation(store, *, channel, source, raw=None, bytes_ref=None, domai
 
 def ingest(store, *, key, channel, source, event, status, route, raw=None, bytes_ref=None, cards=None, step=None):
     with store.lock:
-        if store.integrity_failed or store.integrity_findings:
+        from .capture_http import blocked
+        if blocked(store):
             raise Refused('integrity_failed', 'Repair integrity findings first.')
+        input_body = dict(channel=channel, source=source, event=event, status=status, route=route, raw=raw, bytes_ref=bytes_ref, cards=cards, step=step)
         from .capture import rebuild
         before = {identifier: row['status'] for identifier, row in rebuild(store).items()}
         try:
             result, landed = _ingest(store, key=key, channel=channel, source=source, event=event, status=status, route=route, raw=raw, bytes_ref=bytes_ref, cards=cards, step=step)
         except Refused as error:
             output, identifier = store.refusal('/ingest', error)
-            store.audit(dict(at=utc_now(), call='/ingest', output=output, landed=[], refused=[identifier]))
+            if error.check == 'refused_transition':
+                output = dict(id=error.observation_id, outcome='refused_transition')
+            error.response = output
+            store.audit(dict(at=utc_now(), call='/ingest', input=input_body, output=output, landed=[], refused=[identifier]))
             raise
-        from .capture_http import mapping
-        from .sealing import manifests
-        registered = mapping(store).get(event['conversation'])
-        late = bool(registered and any(m['wake'] == registered['wake'] for m in manifests(store)))
-        store.audit(dict(at=utc_now(), call='/ingest', output=result, landed=landed, refused=[], late=late, late_confirmation=result['outcome']=='status' and before.get(result['id'])=='unconfirmed'))
+        audit_capture(store, event, result, landed, before, input_body)
         return result
 
 
 def trusted_ingest(store, **body):
     from .capture import capture
     from .ingress import Request
-    envelope = Request.model_validate(dict(key='sweep', **{k: body[k] for k in ('channel','source','event','status','route')}, cards=body.get('cards')))
+    Request.model_validate(dict(key='sweep', **{k: body[k] for k in ('channel','source','event','status','route')}, cards=body.get('cards')))
     with store.lock:
+        from .capture import rebuild
+        before = {identifier: row['status'] for identifier, row in rebuild(store).items()}
         result, landed = capture(store, **{k: body.get(k) for k in ('channel','source','event','status','route','raw','bytes_ref','cards','step')})
-        store.audit(dict(at=utc_now(), call='/ingest', output=result, landed=landed, refused=[]))
+        audit_capture(store, body['event'], result, landed, before, body)
         return result
+
+
+def audit_capture(store, event, result, landed, before, input_body):
+    from .capture_http import mapping
+    from .sealing import manifests
+    registered = mapping(store).get(event['conversation'])
+    late = bool(registered and any(m['wake'] == registered['wake'] for m in manifests(store)))
+    store.audit(dict(at=utc_now(), call='/ingest', input=input_body, output=result, landed=landed,
+                     refused=[], late=late,
+                     late_confirmation=result['outcome']=='status' and before.get(result['id'])=='unconfirmed'))

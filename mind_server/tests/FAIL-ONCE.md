@@ -312,3 +312,89 @@ mind_server/tests/test_t8_writer.py::test_parse_failure_preserves_evidence
 mind_server/tests/test_t8_writer.py::test_shared_ledger_lock
 mind_server/tests/test_t8_writer.py::test_version_four_refused
 ```
+
+
+## Brief 70: T9a fail-once proof (2026-12-08)
+
+All 76 new instances have observed failures. HTTP12 and events30: six isolated production mutations yield 42 substantive assertion/expected-exception failures and cover all42. Torn helper14: three isolated production mutations yield19 failing executions and cover all14; the startup/resend integration failed before wiring. Sweep14: real sweep plus disabled accounting yields14 assertion failures. Five edge regressions failed on the actual prior behavior before fixes; stale-placeholder retry and variant-refusal-ID assertions were also observed failing before correction. No mutation sources remain in WORK.
+
+Evidence is in SCRATCH: http-events-proof/proof.json and group XML/logs; torn-{no-repair,blocked-repair,unchecked-ranges}.xml and torn-mutations.json; sweep-proof/proof.json and zero-accounting.xml; red3.log; red5.xml; red-stale.log; red-variant-wire.log. fail-once-70.json matches evidence to the complete 76-instance collection. Isolated imports-only red runs and one draft encoding collection error are retained as historical logs, but are not used as the HTTP/events proof. All subprocess runners pass stdin=DEVNULL.
+
+Per-instance evidence:
+
+- `test_t9_edges.py::test_embedded_observation_suffix_is_content` - red5.xml
+- `test_t9_edges.py::test_interrupted_backup_copy_can_finish` - red5.xml
+- `test_t9_edges.py::test_refused_transition_wire_shape` - red5.xml
+- `test_t9_edges.py::test_resolution_split_write_is_recovered` - red5.xml
+- `test_t9_edges.py::test_seal_waits_for_http_body` - red5.xml
+- `test_t9_events.py::test_canonical_duplicates[blob]` - http-events-proof/event-dedup.xml
+- `test_t9_events.py::test_canonical_duplicates[json]` - http-events-proof/event-dedup.xml
+- `test_t9_events.py::test_canonical_duplicates[text]` - http-events-proof/event-dedup.xml
+- `test_t9_events.py::test_transition_matrix[delivered-delivered]` - http-events-proof/status-repeat.xml
+- `test_t9_events.py::test_transition_matrix[delivered-failed]` - http-events-proof/status-invalid.xml
+- `test_t9_events.py::test_transition_matrix[delivered-generated]` - http-events-proof/status-repeat.xml
+- `test_t9_events.py::test_transition_matrix[delivered-missing_result]` - http-events-proof/status-repeat.xml
+- `test_t9_events.py::test_transition_matrix[delivered-unconfirmed]` - http-events-proof/status-repeat.xml
+- `test_t9_events.py::test_transition_matrix[failed-delivered]` - http-events-proof/status-invalid.xml
+- `test_t9_events.py::test_transition_matrix[failed-failed]` - http-events-proof/status-repeat.xml
+- `test_t9_events.py::test_transition_matrix[failed-generated]` - http-events-proof/status-invalid.xml
+- `test_t9_events.py::test_transition_matrix[failed-missing_result]` - http-events-proof/status-repeat.xml
+- `test_t9_events.py::test_transition_matrix[failed-unconfirmed]` - http-events-proof/status-invalid.xml
+- `test_t9_events.py::test_transition_matrix[generated-delivered]` - http-events-proof/status-invalid.xml
+- `test_t9_events.py::test_transition_matrix[generated-failed]` - http-events-proof/status-invalid.xml
+- `test_t9_events.py::test_transition_matrix[generated-generated]` - http-events-proof/status-repeat.xml
+- `test_t9_events.py::test_transition_matrix[generated-missing_result]` - http-events-proof/status-invalid.xml
+- `test_t9_events.py::test_transition_matrix[generated-unconfirmed]` - http-events-proof/status-repeat.xml
+- `test_t9_events.py::test_transition_matrix[missing_result-delivered]` - http-events-proof/status-invalid.xml
+- `test_t9_events.py::test_transition_matrix[missing_result-failed]` - http-events-proof/status-invalid.xml
+- `test_t9_events.py::test_transition_matrix[missing_result-generated]` - http-events-proof/status-invalid.xml
+- `test_t9_events.py::test_transition_matrix[missing_result-missing_result]` - http-events-proof/status-repeat.xml
+- `test_t9_events.py::test_transition_matrix[missing_result-unconfirmed]` - http-events-proof/status-invalid.xml
+- `test_t9_events.py::test_transition_matrix[unconfirmed-delivered]` - http-events-proof/status-invalid.xml
+- `test_t9_events.py::test_transition_matrix[unconfirmed-failed]` - http-events-proof/status-invalid.xml
+- `test_t9_events.py::test_transition_matrix[unconfirmed-generated]` - http-events-proof/status-repeat.xml
+- `test_t9_events.py::test_transition_matrix[unconfirmed-missing_result]` - http-events-proof/status-invalid.xml
+- `test_t9_events.py::test_transition_matrix[unconfirmed-unconfirmed]` - http-events-proof/status-repeat.xml
+- `test_t9_events.py::test_two_calls_and_concurrent_one` - http-events-proof/event-dedup.xml
+- `test_t9_events.py::test_variant_status_and_resolution` - http-events-proof/event-dedup.xml
+- `test_t9_http.py::test_capture_http[channel]` - http-events-proof/model-ingest-tool.xml
+- `test_t9_http.py::test_capture_http[integrity]` - http-events-proof/model-ingest-tool.xml
+- `test_t9_http.py::test_capture_http[no_key]` - http-events-proof/model-ingest-tool.xml
+- `test_t9_http.py::test_capture_http[schema]` - http-events-proof/model-ingest-tool.xml
+- `test_t9_http.py::test_capture_http[self]` - http-events-proof/model-ingest-tool.xml
+- `test_t9_http.py::test_capture_http[source]` - http-events-proof/model-ingest-tool.xml
+- `test_t9_http.py::test_capture_http[tools]` - http-events-proof/model-ingest-tool.xml
+- `test_t9_http.py::test_capture_http[wake]` - http-events-proof/model-ingest-tool.xml
+- `test_t9_http.py::test_capture_http[wake_denied]` - http-events-proof/model-ingest-tool.xml
+- `test_t9_http.py::test_capture_http[wrong_key]` - http-events-proof/model-ingest-tool.xml
+- `test_t9_http.py::test_memory_tool_config[False]` - http-events-proof/memory-own-field.xml
+- `test_t9_http.py::test_memory_tool_config[True]` - http-events-proof/memory-own-validator.xml
+- `test_t9_sweep.py::test_fixture_drain[cutoff]` - sweep-proof/zero-accounting.xml
+- `test_t9_sweep.py::test_fixture_drain[ignored]` - sweep-proof/zero-accounting.xml
+- `test_t9_sweep.py::test_fixture_drain[missing]` - sweep-proof/zero-accounting.xml
+- `test_t9_sweep.py::test_fixture_drain[once]` - sweep-proof/zero-accounting.xml
+- `test_t9_sweep.py::test_fixture_drain[partial]` - sweep-proof/zero-accounting.xml
+- `test_t9_sweep.py::test_fixture_drain[resolution]` - sweep-proof/zero-accounting.xml
+- `test_t9_sweep.py::test_fixture_drain[restart]` - sweep-proof/zero-accounting.xml
+- `test_t9_sweep.py::test_fixture_drain[unconfirmed]` - sweep-proof/zero-accounting.xml
+- `test_t9_sweep.py::test_recovered_registered_wake` - sweep-proof/zero-accounting.xml
+- `test_t9_sweep.py::test_sweep_edges[durability]` - sweep-proof/zero-accounting.xml
+- `test_t9_sweep.py::test_sweep_edges[error_memory]` - sweep-proof/zero-accounting.xml
+- `test_t9_sweep.py::test_sweep_edges[late_arrival]` - sweep-proof/zero-accounting.xml
+- `test_t9_sweep.py::test_sweep_edges[late_confirmation]` - sweep-proof/zero-accounting.xml
+- `test_t9_sweep.py::test_sweep_edges[partial_complete]` - sweep-proof/zero-accounting.xml
+- `test_t9_torn.py::test_blocking_check_prevents_repair[finding]` - torn-blocked-repair.xml
+- `test_t9_torn.py::test_blocking_check_prevents_repair[required]` - torn-blocked-repair.xml
+- `test_t9_torn.py::test_crash_at_phase_repaired_next_start[a]` - torn-no-repair.xml, torn-unchecked-ranges.xml
+- `test_t9_torn.py::test_crash_at_phase_repaired_next_start[b]` - torn-no-repair.xml, torn-unchecked-ranges.xml
+- `test_t9_torn.py::test_crash_at_phase_repaired_next_start[c]` - torn-no-repair.xml, torn-unchecked-ranges.xml
+- `test_t9_torn.py::test_crash_during_torn_append_extends_whole_run` - torn-no-repair.xml, torn-unchecked-ranges.xml
+- `test_t9_torn.py::test_nonrepairable_damage_never_writes[hash]` - torn-no-repair.xml
+- `test_t9_torn.py::test_nonrepairable_damage_never_writes[manifests]` - torn-no-repair.xml
+- `test_t9_torn.py::test_nonrepairable_damage_never_writes[middle]` - torn-no-repair.xml
+- `test_t9_torn.py::test_nonrepairable_damage_never_writes[null]` - torn-no-repair.xml
+- `test_t9_torn.py::test_nonrepairable_damage_never_writes[offset]` - torn-no-repair.xml
+- `test_t9_torn.py::test_nonrepairable_damage_never_writes[shape]` - torn-no-repair.xml
+- `test_t9_torn.py::test_range_cannot_hide_valid_or_partial_line` - torn-unchecked-ranges.xml
+- `test_t9_torn.py::test_startup_repairs_and_resent_event_lands_once` - red3.log (startup assertion failed before repair wiring)
+- `test_t9_torn.py::test_tail_ranges_preserve_bytes_and_repeat` - torn-no-repair.xml, torn-unchecked-ranges.xml

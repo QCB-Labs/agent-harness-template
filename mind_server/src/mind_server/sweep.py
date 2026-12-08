@@ -81,7 +81,9 @@ def drain(store, wake=None):
     wake = store.config.session.wake if wake is None else wake
     with store.lock:
         available = store.config.capture.sweeper != 'none'
-        gaps = sweep(store, wake) if available else []
+        if available:
+            sweep(store, wake)
+        gaps = []
         registrations = mapping(store)
         for row in rebuild(store).values():
             registered = registrations.get(row['event']['conversation'])
@@ -112,6 +114,8 @@ def drain(store, wake=None):
                     result['late_arrivals'] += bool(row.get('late'))
                     result['late_confirmations'] += bool(row.get('late_confirmation'))
                     result['deferred'] += bool(row.get('deferred'))
+                    if row.get('gap') and row['gap'] not in gaps:
+                        gaps.append(row['gap'])
         if not available and not any(result.values()):
             return {'capture': 'unavailable'}
         result.update(capture=('incomplete' if gaps else 'complete') if available else 'unavailable', gaps=gaps)

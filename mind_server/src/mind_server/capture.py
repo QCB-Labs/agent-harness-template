@@ -21,7 +21,7 @@ def payload_hash(data):
         value.pop('observation_id', None)
         data = json.dumps(value, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode('utf-8')
     else:
-        data = re.sub(r'(?:\r?\n)?observation: obs_[0-9a-f]{16}$', '', text).encode('utf-8')
+        data = re.sub(r'(?:\r?\n|^)observation: obs_[0-9a-f]{16}$', '', text).encode('utf-8')
     return hashlib.sha256(data).hexdigest()
 
 def key(event):
@@ -41,7 +41,7 @@ def rebuild(store):
                 records[row['id']] = record
                 group = index.setdefault(key(row['event']), [])
                 if row.get('resolves'):
-                    group[:] = [record]
+                    group[:] = [record, *group]
                 else:
                     group.append(record)
     store.event_index = index
@@ -51,7 +51,7 @@ def change_status(store, row, status, route, by=None):
     if status in row['seen']:
         return None
     if status not in TRANSITIONS[row['status']]:
-        raise Refused('refused_transition', 'Status transition is not allowed.')
+        raise Refused('refused_transition', 'Status transition is not allowed.', observation_id=row['id'])
     fields = dict(kind='status', of=row['id'], status=status, route=route, at=utc_now())
     if by:
         fields['by'] = by
@@ -93,7 +93,7 @@ def capture(store, *, channel, source, event, status, route, raw, bytes_ref, car
     placeholder = group[0] if group and group[0]['content'].get('missing') else None
     if placeholder:
         if status not in ('delivered', 'failed'):
-            raise Refused('refused_transition', 'A missing result resolves as delivered or failed.')
+            raise Refused('refused_transition', 'A missing result resolves as delivered or failed.', observation_id=placeholder['id'])
         fields['resolves'] = placeholder['id']
     elif group:
         fields['variant_of'] = group[0]['id']
@@ -105,3 +105,12 @@ def capture(store, *, channel, source, event, status, route, raw, bytes_ref, car
         landed.append(change_status(store, placeholder, status, route, by=result['id'])['id'])
     rebuild(store)
     return {'id': result['id'], 'outcome': 'variant' if 'variant_of' in fields else 'new'}, landed
+
+
+def recover_resolutions(store):
+    """Finish the derivable second append of a durable resolves observation."""
+    records = rebuild(store)
+    for row in records.values():
+        placeholder = records.get(row.get('resolves'))
+        if placeholder and placeholder['status'] == 'missing_result':
+            change_status(store, placeholder, row['status'], 'recovered', by=row['id'])

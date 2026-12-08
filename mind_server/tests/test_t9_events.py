@@ -25,6 +25,9 @@ def test_canonical_duplicates(config,payload):
         second=send(server,raw=other)
         assert first['id']==second['id'] and second['outcome']=='duplicate'
         assert len(rows(server))==1
+        if payload=='blob':
+            import hashlib
+            assert send(server,raw=None,bytes_ref={'sha256':hashlib.sha256(raw.encode()).hexdigest()})['outcome']=='duplicate'
         server.store.close(); server=MindServer(config)
         assert send(server,raw=other)['outcome']=='duplicate'
     finally: server.store.close()
@@ -38,6 +41,8 @@ def test_two_calls_and_concurrent_one(config):
         assert len({r['id'] for r in results})==1
         second=send(server,event=dict(client='fixture',conversation='c',call='2',part=0))
         assert second['id']!=results[0]['id'] and len(rows(server))==2
+        part=send(server,event=dict(client='fixture',conversation='c',call='1',part=1))
+        assert part['id'] not in (second['id'],results[0]['id']) and len(rows(server))==3
     finally: server.store.close()
 
 def test_variant_status_and_resolution(config):
@@ -60,6 +65,22 @@ def test_variant_status_and_resolution(config):
         assert state[missing['id']]['status']=='delivered'
         assert state[resolved['id']]['resolves']==missing['id']
         assert 'variant_of' not in state[resolved['id']]
+        stale=send(server,raw=None,status='missing_result',event=event)
+        assert stale==dict(id=missing['id'],outcome='duplicate')
+        config.layers.L2=True
+        from mind_server.proposals import propose
+        from mind_server.queries import inspect, recent_observations
+        from mind_server.recall import recall
+        record=dict(domain=['self'],derived_from=[first['id']],content={'reading':'read'},provenance={'type':'interpretation','source':{'kind':'self'}})
+        assert propose(server.store,'percept',record)['id']
+        record['derived_from']=[missing['id']]
+        with pytest.raises(Refused,match='no content'): propose(server.store,'percept',record)
+        status_id=next(r['id'] for r in rows(server) if r['kind']=='status')
+        with pytest.raises(Refused): inspect(server.store,status_id,1)
+        assert all(e['id']!=status_id for e in recent_observations(server.store,20)['entries'])
+        answer=recall(server.store,'',ledgers=['observations'])
+        assert answer['space']['scanned']==4
+        assert all(r['kind']=='observation' for r in answer['records'])
     finally: server.store.close()
 
 @pytest.mark.parametrize('old',['generated','unconfirmed','missing_result','delivered','failed'])

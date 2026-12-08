@@ -191,6 +191,10 @@ class MindServer(FastMCP):
         return result
 
     async def call_tool(self, name, arguments):
+        if name in ('seal', 'whoami'):
+            import asyncio
+            while self.capture_pending:
+                await asyncio.gather(*tuple(self.capture_pending))
         if self.store.integrity_failed:
             if name == 'whoami':
                 return self.whoami()

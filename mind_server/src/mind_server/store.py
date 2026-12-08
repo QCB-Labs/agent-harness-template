@@ -11,8 +11,9 @@ SERVER_FIELDS = {'id', 'at', 'author', 'used_in', 'authority', 'external_origin'
 
 
 class Refused(ValueError):
-    def __init__(self, check, reason, what='Supply a valid observation.'):
+    def __init__(self, check, reason, what='Supply a valid observation.', *, observation_id=None):
         self.check, self.reason, self.what = check, reason, what
+        self.observation_id = observation_id
         super().__init__(reason)
 
 
@@ -26,6 +27,7 @@ def record_id(record, prefix):
 
 class Store:
     def __init__(self, config):
+        config.safe_names_and_channels()
         self.config = config
         self.root = (Path(config.paths.ledgers) / config.agent).resolve()
         from .writer import WriterLock
@@ -77,7 +79,9 @@ class Store:
         self.ledger('audit')
         self.ledger('manifests')
         self.issued_tokens = {}
-        from .capture import rebuild
+        from .capture import rebuild, recover_resolutions
+        if not self.integrity_findings:
+            recover_resolutions(self)
         rebuild(self)
 
     def close(self):

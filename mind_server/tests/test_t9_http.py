@@ -32,6 +32,11 @@ async def test_capture_http(config, case):
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test') as client:
             result=await client.post(path, json=body, headers=headers)
         assert result.status_code == expected
+        if case=='self': assert result.json()['failed_check']=='no_self_capture'
+        if case=='tools':
+            from mind_server.observations import ingest
+            same=ingest(server.store,key='test',**body)
+            assert same['id']==result.json()['id'] and same['outcome']=='duplicate'
         after={p.name:p.read_bytes() for p in server.store.root.glob('*.jsonl')}
         if case == 'integrity': assert after==before
         if expected==401:
