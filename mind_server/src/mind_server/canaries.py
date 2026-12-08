@@ -67,9 +67,9 @@ def initialize(store):
                 save(store, data)
 
 
-def verify(store, path):
+def verify(store, path, data=None):
     expected = registry(store)[path.stem]
-    lines = path.read_bytes().splitlines(keepends=True)
+    lines = (path.read_bytes() if data is None else data).splitlines(keepends=True)
     found = []
     for line in lines:
         try:

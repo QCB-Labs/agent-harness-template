@@ -1,6 +1,6 @@
 """Deterministic search of the explicitly searchable ledgers."""
 from datetime import datetime, timedelta
-from .state import read_state, ledger_rows
+from .state import read_state
 from .server_io import utc_now
 from .store import Refused
 from .wake_budget import budgeted
@@ -49,10 +49,9 @@ def recall(store, query, ledgers=None, kinds=None, since=None, include_supersede
         state, _ = read_state(store)
         candidates = []
         for ledger in on:
-            path = store.root / (ledger + '.jsonl')
-            if not path.exists():
+            if ledger in store.failed_ledgers:
                 continue
-            for row in ledger_rows(path):
+            for row in store.ledger_records[ledger]:
                 if row.get('kind') not in SEARCHABLE[ledger] or (kinds is not None and row['kind'] not in kinds):
                     continue
                 record = dict(state[row['id']])
@@ -64,7 +63,14 @@ def recall(store, query, ledgers=None, kinds=None, since=None, include_supersede
         matched = [r for r in candidates if (include_superseded or r['lifecycle'] != 'superseded')
                    and any(needle in s.casefold() for s in strings(r.get('content', {})))]
         matched.sort(key=lambda r: (utc(r['at']), r['id']), reverse=True)
-        answer = dict(space=dict(ledgers=on, off=off, kinds=kinds, since=since, until=utc_now(),
+        answer = dict(space=dict(ledgers=on, off=off, kinds=kinds, since=since, include_superseded=include_superseded, until=utc_now(),
                                scanned=len(candidates), matched=len(matched)),
                     records=matched[:limit], left_out=max(0, len(matched)-limit))
+        if store.config.layers.L3:
+            failed = sorted(set(store.failed_ledgers) & (set(on) | {'links', 'events'}))
+            if failed:
+                answer.update(degraded=True, failed=failed)
+            elif not matched:
+                from .tokens import mint
+                mint(store, answer, query)
         return answer

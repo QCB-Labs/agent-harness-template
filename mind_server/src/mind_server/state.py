@@ -2,9 +2,9 @@
 import json
 
 
-def ledger_rows(path):
+def ledger_rows(path, data=None):
     lines, offset = [], 0
-    for line in path.read_bytes().splitlines(keepends=True):
+    for line in (path.read_bytes() if data is None else data).splitlines(keepends=True):
         try:
             record = json.loads(line) if line.strip() else None
         except ValueError:
@@ -44,25 +44,28 @@ def fold(records):
 
 
 def read_state(store):
-    records, links, failed = {}, [], []
+    records, links, failed, by_ledger = {}, [], [], {}
     from .canaries import SEARCHABLE, verify
-    names = set(SEARCHABLE) | {p.stem for p in store.root.glob('*.jsonl') if p.stem != 'audit'}
+    names = set(SEARCHABLE) | {'links', 'events'} | {p.stem for p in store.root.glob('*.jsonl') if p.stem != 'audit'}
     for name in sorted(names):
         path = store.root / (name + '.jsonl')
         try:
             store._validate_header(path)
-            rows = list(ledger_rows(path))
+            data = path.read_bytes()
+            rows = list(ledger_rows(path, data))
             if name in SEARCHABLE and store.config.layers.L3:
-                verify(store, path)
+                verify(store, path, data)
         except (OSError, ValueError, KeyError):
             failed.append(name)
             continue
+        by_ledger[name] = rows
         for record in rows:
             if record.get('kind') == 'link':
                 links.append(record)
             if 'id' in record:
                 records[record['id']] = record
     store.failed_ledgers = failed
+    store.ledger_records = by_ledger
     return fold(records), links
 
 
