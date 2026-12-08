@@ -27,6 +27,7 @@ class MindServer(FastMCP):
         self.tool()(self.propose)
         self.tool()(self.inspect)
         self.tool()(self.recent_observations)
+        self.tool()(self.resolve)
         self._mcp_server.call_tool(validate_input=False)(self._transport_call)
 
     async def list_tools(self):
@@ -64,6 +65,10 @@ class MindServer(FastMCP):
         return {'agent': self.config.agent, 'session': self.config.session.session,
                 'wake': self.config.session.wake, 'clock': utc_now()}
 
+    def resolve(self, winner: str, loser: str, reason: str) -> dict:
+        from .events import resolve
+        return resolve(self.store, winner, loser, reason)
+
     async def call_tool(self, name, arguments):
         tools = {tool.name: tool for tool in await self.list_tools()}
         landed, refused = [], []
@@ -73,7 +78,7 @@ class MindServer(FastMCP):
             schema = dict(tools[name].inputSchema, additionalProperties=False)
             validate(arguments, schema)
             result = getattr(self, name)(**arguments)
-            if name in ['observe', 'propose']:
+            if name in ['observe', 'propose', 'resolve', 'thread_close', 'commitment_close']:
                 landed.append(result['id'])
                 if name == 'propose':
                     landed.extend(link['id'] for link in all_records(self.store)[1] if link['from'] == result['id'])

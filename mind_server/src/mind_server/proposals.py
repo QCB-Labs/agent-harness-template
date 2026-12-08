@@ -31,7 +31,7 @@ def propose(store, kind, record):
         raise Refused('schema', 'Unsupported kind.')
     if any(k.startswith('claimed_') for k in record):
         raise Refused('reserved_field', 'claimed_ fields are reserved for the server.')
-    if any(k in record for k in ['contests','supersedes']) or record.get('claim_type') == 'absence':
+    if record.get('claim_type') == 'absence':
         raise Refused('not_built', 'Absence, contest and supersession are not built.')
     ledger, prefix, body = KINDS[kind]
     provenance = {'type':'object','properties': {'source': SOURCE, 'channel': {}},
@@ -45,6 +45,7 @@ def propose(store, kind, record):
                   'content':{'type':'object', 'properties':{k:{'type':'string'} for k in content_keys},
                              'required':content_keys, 'additionalProperties':False}, 'claim_type':{'const':'positive'}}
     properties.update({k:{} for k in SERVER_FIELDS})
+    properties.update({k:{'type':'string'} for k in ('contests','supersedes')})
     try:
         validate(record, {'type':'object','properties':properties,
                           'required':['domain','derived_from','provenance','content'], 'additionalProperties':False})
@@ -62,6 +63,13 @@ def propose(store, kind, record):
             raise Refused('operator_ruling_unsigned','Operator rulings require signing.')
     with store.lock:
         records, _ = all_records(store)
+        if 'contests' in record and 'supersedes' in record:
+            raise Refused('contest_and_supersede','Choose one relationship.')
+        for rel, check in [('contests','cannot_contest'),('supersedes','cannot_supersede')]:
+            if rel in record:
+                target=records.get(record[rel], {})
+                if kind not in ('belief','impression','procedure') or target.get('kind') not in ('belief','impression','procedure') or target.get('lifecycle') == 'superseded':
+                    raise Refused(check,'Target must be live cognition.')
         ancestors, pending = {}, list(record['derived_from'])
         for ref in record['derived_from']:
             identifier = ref_id(ref)

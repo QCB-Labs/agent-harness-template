@@ -59,3 +59,38 @@ def test_recovery(config):
     before={p.name:p.read_bytes() for p in store.root.glob('*.jsonl')}
     recover(store)
     assert before=={p.name:p.read_bytes() for p in store.root.glob('*.jsonl')}
+
+def cognition(store, **fields):
+    return store.append('beliefs',dict(kind='belief',at=str(len(read_state(store)[0])),lifecycle='active',**fields),'bel_')['id']
+
+
+def test_contest_resolve(config):
+    from mind_server.proposals import propose
+    from mind_server.events import resolve
+    from mind_server.queries import inspect
+    from mind_server.store import Refused
+    store=Store(config); config.layers.L2=True
+    a=cognition(store); b=cognition(store,contests=a)
+    assert inspect(store,a,1)['record']['lifecycle']=='contested'
+    resolve(store,b,a,'better')
+    assert inspect(store,a,1)['record']['lifecycle']=='superseded'
+    assert inspect(store,b,1)['record']['lifecycle']=='active'
+    with pytest.raises(Refused) as error: resolve(store,b,a,'again')
+    assert error.value.check=='cannot_resolve'
+    c=cognition(store)
+    with pytest.raises(Refused) as error: resolve(store,b,c,'none')
+    assert error.value.check=='no_contest'
+
+
+@pytest.mark.parametrize('rel,check', [('contests','cannot_contest'),('supersedes','cannot_supersede')])
+def test_final_supersession(config,rel,check):
+    from mind_server.proposals import propose
+    from mind_server.store import Refused
+    store=Store(config); config.layers.L2=True
+    a=cognition(store); cognition(store,supersedes=a)
+    record=dict(domain=['self'],derived_from=[],content={'statement':'new'},provenance={'type':'inference','source':{'kind':'self'}},**{rel:a})
+    with pytest.raises(Refused) as error: propose(store,'belief',record)
+    assert error.value.check==check
+    record.update(contests=a,supersedes=a)
+    with pytest.raises(Refused) as error: propose(store,'belief',record)
+    assert error.value.check=='contest_and_supersede'

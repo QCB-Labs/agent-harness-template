@@ -91,8 +91,8 @@ async def test_chain_and_claims(config):
 @pytest.mark.asyncio
 @pytest.mark.parametrize('kind,refs,changes,check', [
     ('belief',[],{},'no_chain'), ('percept',['unknown'],{},'unknown_record'),
-    ('belief',[],{'claim_type':'absence'},'not_built'), ('belief',[],{'contests':[]},'not_built'),
-    ('belief',[],{'supersedes':[]},'not_built'), ('percept',[],{'typo':True},'schema'),
+    ('belief',[],{'claim_type':'absence'},'not_built'), ('belief',[],{'contests':[]},'schema'),
+    ('belief',[],{'supersedes':[]},'schema'), ('percept',[],{'typo':True},'schema'),
     ('percept',[],{'claimed_id':'x'},'reserved_field'),
     ('percept',[],{'provenance':{'type':'subagent_report','source':{'kind':'self'}}},'schema'),
     ('percept',[],{'provenance':{'type':'self','source':{'kind':'self'}}},'schema'),
