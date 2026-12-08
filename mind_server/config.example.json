@@ -57,11 +57,22 @@
           "unknown",
           "site",
           "subagent"
-        ]
+        ],
+        "can": []
       }
     }
   },
   "foundation": {
     "path": "foundation.txt"
+  },
+  "memory_tools": [
+    "harness.recall",
+    "harness.read_card"
+  ],
+  "capture": {
+    "sweeper": "none",
+    "transcripts": ".",
+    "ignore_tools": [],
+    "source_kinds": {}
   }
 }

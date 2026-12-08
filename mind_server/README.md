@@ -1,6 +1,6 @@
 # Mind server
 
-Independent Python 3.12+ package for T1 through T8: loopback MCP identity, durable observations, proposals and evidence-chain inspection.
+Independent Python 3.12+ package for T1 through T9a: loopback MCP identity, durable observations, proposals and evidence-chain inspection.
 
 Install from this repository at a reviewed, full 40-character commit:
 
@@ -15,7 +15,7 @@ mind-server --config <absolute-config-path>
 mind-server --config <absolute-config-path> status
 ```
 
-The config is required. Every key in the example is required; unknown keys fail
+The config is required. The example supplies required settings and optional capture defaults; unknown keys fail
 validation. Only `127.0.0.1` and `::1` are accepted bind addresses. State paths
 resolve against the config file's directory. Keep config, ledgers, install and
 state outside the installed package. Both protected external channels must have
@@ -25,7 +25,7 @@ external origin. Other own channels are configured explicitly.
 `whoami` reports agent, session, wake, a UTC clock and the cached wake-check result. `observe` accepts exactly
 one of `raw` and `bytes_ref` (a lowercase SHA-256 digest), plus an optional domain
 list. Large text is stored verbatim as UTF-8 in immutable, hash-named blobs.
-Observations, refusals and audit entries use append-only JSONL with schema 5
+Observations, refusals and audit entries use append-only JSONL with schema 6
 headers. Success follows flush and fsync. Refusals remain durable with L1 off.
 No tool reads the audit or changes existing observations. Layer flags are visible
 only in the startup audit and operator status output.
@@ -50,20 +50,20 @@ through the chain; rulings are decisions with no evidence authority or type.
 hops. `recent_observations(limit=20)` returns this wake's newest observations
 with status and 80-character previews. Reads do not update stored records.
 
-Schema versions 1, 2, 3 and 4 are rejected; no migration is provided. The example ingest key
-is for fixtures only. The test-only ingress validates channel and source kind
-permissions after applying the subagent wrapper. No live capture adapter,
-event deduplication or status transitions are implemented.
+Schema versions 1 through 5 are rejected; no migration is provided. The example
+ingest permissions are for fixtures only. Authenticated ingress validates channel
+and source-kind permissions after applying the subagent wrapper. T9a supplies
+server capture; no live client adapter is included.
 
 
 T7 adds thread and commitment proposals, contest/supersession relationships,
 and L2 tools `resolve`, `thread_close`, and `commitment_close`. The open-matter
 resources return at most 50 entries with an omitted count. All ledger queries
 use a single reader that folds relationships without editing the record.
-Named torn lines are skipped; unnamed malformed lines enter integrity-fail mode
-with their file and byte offset. Startup repairs missing derived links and missing audit
+Torn ranges are skipped only after their exact lengths and SHA-256 hashes match.
+Malformed middle lines enter integrity-fail mode; T9a repairs eligible tails. Startup repairs missing derived links and missing audit
 coverage once. Links use indexed, typed references with timestamp-independent
-IDs. This package does not write torn markers or migrate older ledgers.
+IDs. T9a writes torn markers; older ledgers are never migrated.
 
 
 T5 adds case-insensitive substring `recall` over observations, L2 cognition and
@@ -130,7 +130,7 @@ T8 adds wake integrity and sealing, independent of L1?L3. The server holds an OS
 lock on `<ledgers>/<agent>/.writer.lock` for its lifetime; another server or a
 writing operator command using the same ledgers refuses, even with a different
 state path. The OS releases the lock on process death. In-process appends remain
-serialized. Schema 5 is required; this release provides no migration.
+serialized. Schema 6 is required; this release provides no migration.
 
 Set `foundation.path` to an operator-owned UTF-8 identity file (relative paths
 resolve beside config). Only a genuine first install pins its raw-byte SHA-256
@@ -145,8 +145,8 @@ mind-server --config <absolute-config-path> pin-foundation
 mind-server --config <absolute-config-path> accept-findings
 ```
 
-`seal(keep, learned, not_owed, checked?, emergency?)` runs the empty drain hook
-(`capture: unavailable`), promotes keep items through propose, checkpoints every
+`seal(keep, learned, not_owed, checked?, emergency?)` runs the capture drain
+(`capture: unavailable` when no sweeper is configured), promotes keep items through propose, checkpoints every
 JSONL ledger except manifests, then appends its seal observation. Closing words
 are stored in both manifest and observation. `NONE` requires a nonempty checked
 description. A refused keep leaves already-landed records intact and the wake
@@ -189,3 +189,67 @@ All 45 new test instances have fail-once evidence in tests/FAIL-ONCE.md: 29
 production mutation groups plus three observed edge failures, with relevant
 mutation rechecks and byte-for-byte source restoration. No capture, sweep,
 status-transition writer, adapter, backup or probe isolation was added.
+
+
+T9a adds server-side capture on the same loopback HTTP server. `POST /ingest`
+and `POST /wake` are custom routes, never MCP tools. Configure a named key's
+`ingest.keys.<name>.channels`, `source_kinds`, and optional `can: ["wake"]`, then
+create its bearer credential with the operator command:
+
+```text
+mind-server --config <absolute-config-path> add-ingest-key <name>
+```
+
+The command prints one random 32-byte credential and persists only its SHA-256
+in `install/ingest-keys.json`. Send it in `Authorization: Bearer <key>`; never
+place the credential in the request body. Unauthenticated requests receive 401
+and audit only. Authenticated permission/self-capture refusals receive 403;
+other schema/transition refusals receive 400, with refusal and audit records.
+Integrity-fail requests receive 503 with no writes. `tool:mind.*` is excluded.
+`memory_tools` lists tool names such as `harness.recall`; their channels are
+always external and cannot be configured `own: true`.
+
+Ingest accepts channel, source, event `{client, conversation, call, part}`,
+status, route, exactly one of raw/bytes_ref (neither for missing_result), and
+optional cards/step. It returns `{id, outcome}`. Event identity is separate from
+payload identity; canonical JSON hashes omit the top-level observation_id,
+while text hashes omit only a complete final observation-id line. Duplicates
+reuse IDs, differing payloads become variants with independent statuses, and
+status changes append internal records. Queries fold statuses without exposing
+or counting those records. A missing_result placeholder is never citable; a
+later result records resolves and advances its placeholder status. Startup
+finishes that derivable second append if a crash interrupted it.
+
+Wake registration accepts `{wake, conversation, client, transcript}` and writes
+`state/wakes.json` atomically. `capture.sweeper` is `none` (default) or `fixture`;
+`capture.transcripts` resolves beside config. The fixture reader consumes complete
+JSONL steps from each registered conversation's cursor, ignores mind calls and
+capture.ignore_tools, and stops before the first mind.seal. Source kinds come
+from capture.source_kinds by tool (site by default; memory tools use self).
+Cursors advance only after durable ingestion. Missing files and reader failures
+are audited gaps. Partial final lines wait for another pass. This reader is a
+test interface; the Antigravity reader and hook are T9b.
+
+Seal waits for authenticated HTTP captures already in flight, sweeps its wake,
+and marks remaining generated observations unconfirmed. Checkpoint-window
+counts derive from ledger/status/audit records, including duplicates, variants,
+late arrivals, late confirmations and gaps. Gaps make capture incomplete;
+without a configured sweeper it remains unavailable. Recovered unsealed wakes
+sweep their own registered conversations. Drained counts are also retained in
+the manifest so recovery after a manifest-only crash preserves its completed
+checkpoint figures.
+
+Startup repairs only trailing unparseable/empty runs past the latest manifest
+offset, after nonblocking byte/canary checks. It atomically preserves fragments
+under state/torn, adds a separator if needed, and appends one ranges-based torn
+record. Each phase is repeatable; no bytes are truncated. Middle corruption,
+pre-offset damage, mismatching declarations, manifests tails and blocking T8
+findings remain operator integrity failures.
+
+
+T9a validation (2026-12-08): package277 passed on Python3.14 and3.12,
+versus201 on each at Step0 (+76). The template suite ran once on3.14:
+1928 passed,1 skipped,5 xfailed, unchanged from T8. All76 new instances have
+fail-once evidence, including isolated production mutations and observed edge
+regressions; see tests/FAIL-ONCE.md and SCRATCH/REPORT-70.md. No live capture
+client, hook, Antigravity transcript reader, T10+ work, push or merge is included.
