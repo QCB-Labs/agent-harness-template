@@ -46,4 +46,3 @@ def visible(store, record):
         record['content'] = dict(record['content'])
         record['content']['size'] = store.resolve_blob(record['content']['bytes_ref']['path']).stat().st_size
     return record
-

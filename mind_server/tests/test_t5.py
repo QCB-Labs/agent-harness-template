@@ -157,7 +157,7 @@ def test_little_left_and_record_count(config):
 
 
 @pytest.mark.asyncio
-async def test_resource_refusal_and_unreadable(config):
+async def test_resource_refusal_and_unreadable(config, config_path, monkeypatch, capsys):
     import json
     from test_t4 import rows
     from mind_server.wake_budget import read_budget
@@ -175,6 +175,17 @@ async def test_resource_refusal_and_unreadable(config):
         assert fn()['failed_check']=='budget_state_unreadable'
     assert s.whoami()['wake']==config.session.wake
     assert budget_path(config).read_text()=='{broken'
+    from mind_server.cli import main
+    import sys
+    monkeypatch.setattr(sys, 'argv', ['mind-server', '--config', str(config_path), 'status'])
+    main()
+    assert json.loads(capsys.readouterr().out)['budget']['failed_check']=='budget_state_unreadable'
+    from mcp.shared.memory import create_connected_server_and_client_session
+    set_budget(config,spent=config.limits.wake_bytes)
+    async with create_connected_server_and_client_session(s._mcp_server) as client:
+        result=await client.read_resource('mind://threads/open')
+        assert json.loads(result.contents[0].text)['failed_check']=='wake_budget_spent'
+
 
 
 def test_restart_and_new_wake(config):
@@ -226,10 +237,17 @@ def test_inspect_caps(config):
     assert a['record']['oversize'] and a['bytes']==size(a)<=2000
 
 
-def test_budget_lock(config):
+def test_budget_lock(config, monkeypatch):
     from concurrent.futures import ThreadPoolExecutor
     from mind_server.wake_budget import read_budget
     s=MindServer(config);s.observe(raw='hi')
+    from mind_server import wake_budget
+    for name in ('read_budget','pack','write_budget'):
+        original=getattr(wake_budget,name)
+        def checked(store,*args,_original=original,**kwargs):
+            assert store.lock._is_owned()
+            return _original(store,*args,**kwargs)
+        monkeypatch.setattr(wake_budget,name,checked)
     with ThreadPoolExecutor(max_workers=4) as pool:
         answers=list(pool.map(lambda _:s.recall(''),range(8)))
     b=read_budget(s.store)

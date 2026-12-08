@@ -95,3 +95,30 @@ An initial runner attempt stopped on CRLF matching in the recovery mutation;
 source bytes were restored. A resolve-action mutation initially passed the
 transport test because it checked the remaining contest but not the loser.
 The loser assertion was added; every group was rerun and failed as above.
+
+
+## Brief 67 / T5
+
+Every new test instance was run against a targeted mutation and failed with
+pytest exit 1 (one failed, no setup errors). Runner: SCRATCH/mutate67.py;
+individual evidence: SCRATCH/mutation-<group>.log. Source bytes are restored
+in finally blocks. No production or test subprocess inherits server stdin;
+the runner supplies stdin=DEVNULL.
+
+test_recall_filters: search — 1 failed.
+test_write_size: write — 1 failed.
+test_startup_byte_rules[answer_bytes-19999]: startup-answer — 1 failed.
+test_startup_byte_rules[wake_bytes-19999]: startup-wake — 1 failed.
+test_recall_bytes_labels_and_blobs: labels — 1 failed.
+test_shared_wake_and_transport: shared — 1 failed.
+test_little_left_and_record_count: records — 1 failed.
+test_resource_refusal_and_unreadable: resource — 1 failed.
+test_restart_and_new_wake: restart — 1 failed.
+test_budget_write_failure: write-failure — 1 failed.
+test_inspect_caps: inspect — 1 failed.
+test_budget_lock: lock — 1 failed.
+test_byte_fixed_point_boundaries: fixedpoint — 1 failed.
+
+The lock mutation removes the wake transaction lock; the test checks ownership
+at allowance read, packing and accounting write, as well as concurrent totals.
+The fixed-point mutation removes JSON whitespace padding at digit boundaries.

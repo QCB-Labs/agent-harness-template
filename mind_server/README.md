@@ -53,7 +53,7 @@ with status and 80-character previews. Reads do not update stored records.
 Schema versions 1 and 2 are rejected; no migration is provided. The example ingest key
 is for fixtures only. The test-only ingress validates channel and source kind
 permissions after applying the subagent wrapper. No live capture adapter,
-event deduplication, status transitions, recall or sealing is implemented.
+event deduplication, status transitions or sealing is implemented.
 
 
 T7 adds thread and commitment proposals, contest/supersession relationships,
@@ -64,3 +64,25 @@ Named torn lines are skipped; unnamed malformed lines stop startup with their
 file and byte offset. Startup repairs missing derived links and missing audit
 coverage once. Links use indexed, typed references with timestamp-independent
 IDs. This package does not write torn markers or migrate older ledgers.
+
+
+T5 adds case-insensitive substring `recall` over observations, L2 cognition and
+refusals, with ledger/kind/date filters and explicit scanned/matched counts.
+Superseded records need `include_superseded=true`; contested records stay visible.
+Proposals are limited by their entire stored JSON representation, including claims.
+
+All five memory readers share the operator-configured wake byte allowance in
+`state/budget.json`. Recall also shares a wake record allowance. Accounting is
+atomic under the store writer lock and survives restarts; unreadable accounting
+fails closed and is reported by the operator `status` command. Refusals and
+`whoami` are free. The cross-process writer lock remains T8 work.
+
+Answers expose exact `bytes` and `wake_bytes_left`; recall adds `records_left`.
+Recent observations and open-matter resources return `{entries, omitted, ...}`.
+Inspect reports `left_out` and respects entry/byte caps. Records are never cut;
+oversize observations are labels. Inspect also uses labels where its smaller
+cap cannot hold a record, as required by BUILD-SPEC section 5. At a nearly spent
+wake, inspect may return `record: null` and count the root in `left_out`.
+Tool and resource text share the same JSON serializer. It permits trailing JSON
+whitespace at digit-width boundaries so self-inclusive byte counts converge.
+No null tokens, canaries, absence claims, association or harness wiring are added.
