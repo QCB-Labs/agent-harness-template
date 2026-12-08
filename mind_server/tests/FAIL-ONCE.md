@@ -55,3 +55,5 @@ Each production mutation ran its named test group, then original bytes were rest
 | `test_union_duplicate_links_and_durability` | proposals.py: `timedelta(microseconds=index)` ? `timedelta(microseconds=0)` | 1 failed in 1.15s |
 
 Total: 11 groups, 30 parameter instances. Initial version-test mutation passed because an unrelated version-2 audit header masked the defect; fixture isolated and all groups rerun. A runner summary check initially matched the word error in source excerpts; corrected to inspect only the pytest summary. Neither rejected run is counted.
+
+T4 final protocol check: `test_protocol_array_and_refusals` deliberately failed (1 failed, exit 1) with the explicit transport registration disabled. Restored and passed via the official in-process MCP client. Evidence: scratch-brief65/mutation-11.log. Final T4 total: 12 groups, 31 parameter instances.

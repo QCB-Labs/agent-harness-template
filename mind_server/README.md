@@ -1,7 +1,6 @@
 # Mind server
 
-Independent Python 3.12+ package for T1–T3: loopback MCP identity and durable
-observations. There is no harness adapter, retrieval, capture, or seal service yet.
+Independent Python 3.12+ package for T1 through T4: loopback MCP identity, durable observations, proposals and evidence-chain inspection.
 
 Install from this repository at a reviewed, full 40-character commit:
 
@@ -26,7 +25,7 @@ external origin. Other own channels are configured explicitly.
 `whoami` reports agent, session, wake and a UTC clock. `observe` accepts exactly
 one of `raw` and `bytes_ref` (a lowercase SHA-256 digest), plus an optional domain
 list. Large text is stored verbatim as UTF-8 in immutable, hash-named blobs.
-Observations, refusals and audit entries use append-only JSONL with schema 1
+Observations, refusals and audit entries use append-only JSONL with schema 2
 headers. Success follows flush and fsync. Refusals remain durable with L1 off.
 No tool reads the audit or changes existing observations. Layer flags are visible
 only in the startup audit and operator status output.
@@ -41,3 +40,17 @@ Before moving an agent's install pin: back up its ledgers, run the new package's
 tests against a copy of those ledgers, and record the old/new full commits and
 schema version in the agent repository. Unknown ledger versions prevent startup;
 this release does not migrate or rewrite any existing ledger.
+
+T4 adds `propose(kind, record)` for percept, episode, belief, impression,
+procedure and ruling. Enable L2 in operator config for proposals. Dependencies
+must exist; observation citations require delivered or failed status. Card
+references preserve `{id, card}`. Origin and observation provenance types flow
+through the chain; rulings are decisions with no evidence authority or type.
+`inspect(id, depth=1)` folds forward links and walks both directions up to five
+hops. `recent_observations(limit=20)` returns this wake's newest observations
+with status and 80-character previews. Reads do not update stored records.
+
+Schema version 1 is rejected; no migration is provided. The example ingest key
+is for fixtures only. The test-only ingress validates channel and source kind
+permissions after applying the subagent wrapper. No live capture adapter,
+event deduplication, status transitions, recall or sealing is implemented.

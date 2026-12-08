@@ -4,6 +4,7 @@ from pathlib import Path
 
 from jsonschema import validate, ValidationError
 from mcp.server.fastmcp import FastMCP
+from mcp.types import CallToolResult, TextContent
 from .server_io import utc_now
 from .store import Store, Refused
 from .observations import write_observation, BytesRef
@@ -24,16 +25,24 @@ class MindServer(FastMCP):
         self.tool()(self.propose)
         self.tool()(self.inspect)
         self.tool()(self.recent_observations)
+        self._mcp_server.call_tool(validate_input=False)(self._transport_call)
 
     async def list_tools(self):
         tools = await super().list_tools()
         for tool in tools:
             tool.inputSchema['additionalProperties'] = False
+            if tool.name == 'recent_observations':
+                tool.outputSchema = None
             for property_schema in tool.inputSchema.get('properties', {}).values():
                 if 'anyOf' in property_schema:
                     property_schema['anyOf'] = [option for option in property_schema['anyOf'] if option.get('type') != 'null']
                     property_schema.pop('default', None)
         return tools
+
+    async def _transport_call(self, name, arguments):
+        result = await self.call_tool(name, arguments)
+        return CallToolResult(content=[TextContent(type='text', text=json.dumps(result))],
+                              structuredContent=result if isinstance(result, dict) else None)
 
     def observe(self, raw: str | None = None, bytes_ref: BytesRef | None = None,
                 domain: list[Domain] | None = None) -> dict:

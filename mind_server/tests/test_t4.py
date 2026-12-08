@@ -220,3 +220,17 @@ async def test_union_duplicate_links_and_durability(config,monkeypatch):
     assert rows(server,'beliefs')[-1]['carried_types']==['direct_observation','subagent_report']
     assert rows(server,'beliefs')[-1]['id']==belief
     assert all((server.store.root/name).read_bytes().startswith(data) for name,data in before.items())
+
+
+@pytest.mark.asyncio
+async def test_protocol_array_and_refusals(config):
+    from mcp.shared.memory import create_connected_server_and_client_session
+    server=MindServer(config)
+    obs=capture(server)['id']
+    async with create_connected_server_and_client_session(server) as client:
+        answer=await client.call_tool('recent_observations',{})
+        assert not answer.isError and json.loads(answer.content[0].text)[0]['id']==obs
+        refusal=await client.call_tool('recent_observations',{'limit':21})
+        assert not refusal.isError and refusal.structuredContent['failed_check']=='bad_limit'
+        inspected=await client.call_tool('inspect',{'id':obs})
+        assert not inspected.isError and inspected.structuredContent['record']['id']==obs
