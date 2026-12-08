@@ -525,3 +525,5 @@ The full isolated proofs include the lock refusals and the two later cases.
 - `test_t13_restore.py::test_restore_refusals[damaged]` — proof-restore.xml
 - `test_t13_restore.py::test_restore_refusals[accepted]` — proof-restore.xml
 - `test_t13_restore.py::test_restore_locked` — proof-restore.xml
+
+Final-review regression: `test_t13_restore.py::test_restore_refusals[accepted-clean]` failed before recording/enforcing the explicit acceptance flag (red-flag.xml). Total new instances: 21.

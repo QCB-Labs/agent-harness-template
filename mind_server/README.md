@@ -287,3 +287,49 @@ T11 validation (2026-12-08): package 356 passed on Python 3.14 and 3.12
 1 skipped, 5 xfailed, unchanged. All 79 new instances have isolated
 fail-once evidence listed in tests/FAIL-ONCE.md. The report and detailed
 logs are in the operator's scratch-brief71 directory. No live deployment.
+## Offline operator commands (T13)
+
+Stop the server before these commands. Every command takes the ledger writer
+lock; verification and restore also lock the backup's ledger folder. They are
+operator commands, never model tools. The offline checker does not start a
+Store, repair torn lines, recover wakes, or create state files. Read operations
+may create only the writer lock and its parent directory.
+
+```text
+mind-server --config <config.json> check
+mind-server --config <config.json> gaps [--since <UTC>]
+mind-server --config <config.json> status
+mind-server --config <config.json> backup <destination> [--accept-findings]
+mind-server --config <config.json> verify-backup <backup-folder>
+mind-server --config <config.json> restore <backup-folder> <empty-target> [--accept-findings]
+```
+
+`check` reports integrity findings before foundation and unsealed wakes. A wake
+with records but no manifest is unsealed; the configured current wake is `open`
+instead of a finding. Exit status is 0 on success, 1 on findings. `gaps` shows
+manifest drain figures newest first and uses `unavailable` for absent figures.
+`status` includes layers, budget, ledger/blob sizes, free disk bytes, the latest
+manifest wake/time and unsealed count. Below `limits.disk_warn_bytes` (default
+1,000,000,000), it warns and exits 2. Command errors also exit 2.
+
+Backups are **plain, unencrypted copies**. Protect their destination. Optional
+`backup.default_dir` supplies the destination when omitted; relative config
+paths resolve against the config directory. Backup publication uses a temporary
+directory and a final rename. Destination/source tree overlaps are refused.
+Each timestamped backup contains `ledgers/<agent>/` including audit and blobs,
+`install/` including canaries, pin, marker and ingest-key hashes, `state/`,
+`config.json`, `foundation/<filename>` and `backup.json` with SHA-256 inventory,
+source check and external client transcript references. Writer locks and client
+transcripts are excluded. Symbolic links are refused.
+
+`verify-backup` checks missing, extra and changed files, then checks the copied
+store offline. It exits 1 on mismatches or findings. Source integrity findings
+block backup unless explicitly accepted. A backup made with `--accept-findings`
+requires that flag again on restore, even if its source check passed.
+
+Restore verifies first and never replaces a nonempty or overlapping target.
+It rewrites only the three store paths and foundation path in config, and the
+foundation pin's path; ledger bytes and pinned hashes stay unchanged. Every
+rewrite and the final offline check are recorded in `state/restore.json`, with
+the original `backup.json` beside it. Client reference strings stay unchanged.
+Daily/before-change scheduling and deployment rollback belong to T12.

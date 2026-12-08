@@ -134,7 +134,8 @@ def backup(config, config_path, destination=None, accept=False):
         shutil.copy2(config.foundation.path, temporary / 'foundation' / Path(config.foundation.path).name)
         metadata = dict(agent=config.agent, made_at=made_at, source=sources,
                         files=inventory(temporary), latest_manifest=check['latest_manifest'],
-                        check=check, external_references=external_references(config))
+                        check=check, accepted_findings=accept,
+                        external_references=external_references(config))
         atomic(temporary / 'backup.json', metadata)
         temporary.rename(final)
     finally:
@@ -182,7 +183,8 @@ def restore(folder, target, accept=False, held_root=None):
         result = verify_unlocked(folder)
         if result['missing'] or result['extra'] or result['changed']:
             raise ValueError('Backup file mismatch')
-        if (not metadata['check']['passed'] or not result['check']['passed']) and not accept:
+        if (metadata.get('accepted_findings') or not metadata['check']['passed']
+                or not result['check']['passed']) and not accept:
             raise ValueError('Backup findings require --accept-findings')
         # Locking the new ledger folder is the sole permitted pre-copy write.
         locks.enter_context(WriterLock(target / 'ledgers' / agent))

@@ -39,7 +39,7 @@ def test_restore_equivalent(config, config_path, tmp_path, monkeypatch, capsys):
     assert (target / 'state/backup.json').read_bytes() == (folder / 'backup.json').read_bytes()
 
 
-@pytest.mark.parametrize('kind', ['nonempty', 'overlap', 'damaged', 'accepted'])
+@pytest.mark.parametrize('kind', ['nonempty', 'overlap', 'damaged', 'accepted', 'accepted-clean'])
 def test_restore_refusals(config, config_path, tmp_path, monkeypatch, capsys, kind):
     fixture(config)
     if kind == 'accepted':
@@ -55,8 +55,11 @@ def test_restore_refusals(config, config_path, tmp_path, monkeypatch, capsys, ki
         (folder / 'foundation/foundation.txt').write_text('corrupted')
     with pytest.raises(SystemExit):
         run(config_path, monkeypatch, capsys, 'restore', str(folder), str(target))
-    if kind == 'accepted':
+    if kind in ('accepted', 'accepted-clean'):
         _, restored = run(config_path, monkeypatch, capsys, 'restore', str(folder), str(target), '--accept-findings')
+        if kind == 'accepted-clean':
+            assert restored['check']['passed']
+            return
         assert restored['backup_check']['findings'] and restored['check']['findings']
         assert json.loads((target / 'state/backup.json').read_bytes())['check']['findings']
 
