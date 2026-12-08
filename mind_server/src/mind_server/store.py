@@ -28,15 +28,27 @@ class Store:
     def __init__(self, config):
         self.config = config
         self.root = Path(config.paths.ledgers) / config.agent
+        from .writer import WriterLock
+        self.writer = WriterLock(self.root)
         self.lock = RLock()
-        self.root.mkdir(parents=True, exist_ok=True)
-        for path in self.root.glob('*.jsonl'):
-            self._validate_header(path)
+        from .integrity import check_bytes, state_file
+        self.integrity_findings, self.manifests = check_bytes(self)
+        self.integrity_failed = False
         from .state import read_state
         # Startup retains T7's strict parsing rule, even for damaged canaries.
         from .state import ledger_rows
-        for path in self.root.glob('*.jsonl'):
-            list(ledger_rows(path))
+        try:
+            for path in self.root.glob('*.jsonl'):
+                self._validate_header(path)
+                list(ledger_rows(path))
+        except (ValueError, OSError) as error:
+            if 'unsupported schema_version' in str(error):
+                self.close()
+                raise
+            self.integrity_failed = True
+            self.integrity_findings.append(dict(kind='parse_failure', reason=str(error)))
+            state_file(self, 'integrity', dict(findings=self.integrity_findings, passed=False))
+            return
         from .canaries import initialize
         initialize(self)
         self.ledger('tokens')
@@ -44,13 +56,16 @@ class Store:
         self.ledger('events')
         self.issued_tokens = {}
 
+    def close(self):
+        self.writer.close()
+
     def _validate_header(self, path):
         with path.open('r', encoding='utf-8') as stream:
             try:
                 header = json.loads(next(stream))
             except (StopIteration, ValueError) as error:
                 raise ValueError(f'invalid ledger header: {path.name}') from error
-        if (not isinstance(header, dict) or header.get('kind') != 'ledger_header' or header.get('schema_version') != 4
+        if (not isinstance(header, dict) or header.get('kind') != 'ledger_header' or header.get('schema_version') != 5
                 or header.get('ledger') != path.stem):
             raise ValueError(f'unsupported schema_version or ledger header: {path.name}')
 
@@ -64,7 +79,7 @@ class Store:
             from .canaries import registered
             if registered(self, name):
                 raise OSError('Registered ledger is missing: ' + name)
-            append_json(path, {'kind': 'ledger_header', 'schema_version': 4,
+            append_json(path, {'kind': 'ledger_header', 'schema_version': 5,
                                'ledger': name, 'created_at': utc_now()})
         return path
 

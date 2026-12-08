@@ -13,6 +13,7 @@ def test_torn_and_later_write(config):
     with path.open('ab') as stream:
         stream.write(bad)
         stream.write((json.dumps(dict(kind='torn',offset=offset,length=len(bad),sha256=hashlib.sha256(bad).hexdigest()))+'\n').encode())
+    store.close()
     store=Store(config)
     landed=store.append('observations',dict(kind='observation',raw='later'),'obs_')
     assert landed['id'] in read_state(store)[0]
@@ -21,7 +22,10 @@ def test_torn_and_later_write(config):
 def test_unnamed_bad_startup(config):
     store=Store(config); path=store.ledger('observations'); offset=path.stat().st_size
     with path.open('ab') as stream: stream.write(b'{bad\n')
-    with pytest.raises(ValueError,match=f'observations.jsonl offset {offset}'): Store(config)
+    store.close()
+    damaged = Store(config)
+    assert damaged.integrity_failed
+    assert str(offset) in damaged.integrity_findings[-1]['reason']
 
 
 def test_link_identity():
@@ -51,6 +55,7 @@ def test_fold_order(config, monkeypatch):
 def test_version_two(config):
     store=Store(config); path=store.ledger('observations')
     path.write_text(json.dumps(dict(kind='ledger_header',schema_version=2,ledger='observations'))+'\n')
+    store.close()
     with pytest.raises(ValueError,match='schema_version'): Store(config)
 
 def test_recovery(config):

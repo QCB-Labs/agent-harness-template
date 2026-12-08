@@ -191,10 +191,12 @@ async def test_resource_refusal_and_unreadable(config, config_path, monkeypatch,
 def test_restart_and_new_wake(config):
     from mind_server.wake_budget import read_budget
     s=MindServer(config);s.observe(raw='hi');a=s.recall('')
+    s.store.close()
     b=MindServer(config)
     assert read_budget(b.store)['bytes_spent']==a['bytes']
     assert read_budget(b.store)['records_returned']==1
     config.session.wake+=1
+    b.store.close()
     c=MindServer(config)
     a=c.recall('')
     assert read_budget(c.store)['bytes_spent']==a['bytes']

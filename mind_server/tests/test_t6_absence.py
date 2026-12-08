@@ -26,6 +26,7 @@ async def test_invalid_token(config, case):
         config.session.wake += 1
     else:
         from mind_server.server import MindServer
+        s.store.close()
         s = MindServer(config)
     a = await s.call_tool('propose', dict(kind='belief', record=r))
     assert a['failed_check'] == 'absence_without_token'

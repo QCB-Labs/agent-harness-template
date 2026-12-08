@@ -46,6 +46,7 @@ def test_unknown_header(config):
     store = Store(config)
     path = store.root / 'observations.jsonl'
     path.write_text('{"kind":"ledger_header","schema_version":99,"ledger":"observations"}\n')
+    store.close()
     with pytest.raises(ValueError, match='schema_version'):
         Store(config)
 

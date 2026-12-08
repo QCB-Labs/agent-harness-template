@@ -32,6 +32,7 @@ def test_registry_crash(config, extra):
     if extra:
         store.append('observations', dict(kind='observation'), 'obs_')
     config.layers.L3 = True
+    store.close()
     store = Store(config)
     read_state(store)
     assert ('observations' in store.failed_ledgers) == extra
@@ -44,6 +45,7 @@ def test_missing_registered(config):
     path = store.root / 'observations.jsonl'
     path.unlink()
     config.layers.L3 = True
+    store.close()
     store = Store(config)
     read_state(store)
     assert not path.exists() and 'observations' in store.failed_ledgers
@@ -57,6 +59,7 @@ def test_unreadable_registry(config, monkeypatch):
     store = Store(config)
     (Path(config.paths.install) / 'canaries.json').write_text('{broken')
     config.layers.L3 = True
+    store.close()
     store = Store(config)
     read_state(store)
     assert set(SEARCHABLE) <= set(store.failed_ledgers)
@@ -67,6 +70,7 @@ def test_unreadable_registry(config, monkeypatch):
         return real(path, *args, **kwargs)
     with monkeypatch.context() as patch:
         patch.setattr(Path, 'read_text', unreadable)
+        store.close()
         store = Store(config)
         read_state(store)
         assert set(SEARCHABLE) <= set(store.failed_ledgers)
@@ -81,6 +85,7 @@ def test_version_three(config):
     config.layers.L3 = True
     store = Store(config)
     path = store.root / 'observations.jsonl'
-    path.write_bytes(path.read_bytes().replace(b'"schema_version":4', b'"schema_version":3'))
+    path.write_bytes(path.read_bytes().replace(b'"schema_version":5', b'"schema_version":3'))
+    store.close()
     with pytest.raises(ValueError, match='schema_version'):
         Store(config)

@@ -19,10 +19,12 @@ class MindServer(FastMCP):
         self.config = config
         self.store = Store(config)
         from .state import recover
-        recover(self.store)
+        if not self.store.integrity_failed and not self.store.integrity_findings:
+            recover(self.store)
         self.audit_path = Path(config.paths.ledgers) / config.agent / 'audit.jsonl'
         super().__init__('mind-server', host=config.bind.host, port=config.bind.port)
-        self.store.audit({'at': utc_now(), 'startup': config.layers.model_dump()})
+        if not self.store.integrity_failed:
+            self.store.audit({'at': utc_now(), 'startup': config.layers.model_dump()})
         self.tool()(self.whoami)
         self.tool()(self.observe)
         self.tool()(self.propose)
@@ -88,8 +90,11 @@ class MindServer(FastMCP):
         return recent_observations(self.store, limit)
 
     def whoami(self) -> dict:
-        return {'agent': self.config.agent, 'session': self.config.session.session,
-                'wake': self.config.session.wake, 'clock': utc_now()}
+        result = {'agent': self.config.agent, 'session': self.config.session.session,
+                  'wake': self.config.session.wake, 'clock': utc_now()}
+        if self.store.integrity_failed:
+            result.update(findings=self.store.integrity_findings, passed=False)
+        return result
 
     def resolve(self, winner: str, loser: str, reason: str) -> dict:
         from .events import resolve
@@ -132,6 +137,12 @@ class MindServer(FastMCP):
         return result
 
     async def call_tool(self, name, arguments):
+        if self.store.integrity_failed:
+            if name == 'whoami':
+                return self.whoami()
+            return dict(refused=True, failed_check='integrity_failed',
+                        reason='Ledger parsing failed; operator repair required.',
+                        what_would_pass='Repair or restore the ledgers and restart.')
         tools = {tool.name: tool for tool in await self.list_tools()}
         landed, refused = [], []
         try:
