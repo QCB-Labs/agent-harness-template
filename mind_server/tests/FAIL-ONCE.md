@@ -398,3 +398,100 @@ Per-instance evidence:
 - `test_t9_torn.py::test_range_cannot_hide_valid_or_partial_line` - torn-unchecked-ranges.xml
 - `test_t9_torn.py::test_startup_repairs_and_resent_event_lands_once` - red3.log (startup assertion failed before repair wiring)
 - `test_t9_torn.py::test_tail_ranges_preserve_bytes_and_repeat` - torn-no-repair.xml, torn-unchecked-ranges.xml
+
+
+## Brief 71: T11 fail-once proof (2026-12-08)
+
+All 79 new instances have observed failures on copied, deliberately broken
+production sources under SCRATCH; WORK was never mutated for these proofs.
+Original pre-feature runs also failed all 59 link and all 20 associate instances.
+
+Isolated mutations: reject every link, omit automatic from links, accept schema6
+(proof-links: 58 failed, 1 passed); return empty association results without
+validation and permit typed inspect edges (proof-associate: 20 failed); bypass
+reason shape and nonempty validation (proof-reason: the remaining 1 failed).
+The union is exactly the 79-instance inventory in fail-once-71.json.
+All failures are call/assertion failures, not collection/setup errors.
+Logs, XML and mutation runners remain in SCRATCH.
+
+Per-instance evidence:
+
+- `test_t11_associate.py::test_associate_refuses[args0-bad_depth]` - proof-associate.xml
+- `test_t11_associate.py::test_associate_refuses[args1-bad_depth]` - proof-associate.xml
+- `test_t11_associate.py::test_associate_refuses[args2-bad_type]` - proof-associate.xml
+- `test_t11_associate.py::test_associate_refuses[args3-unknown_record]` - proof-associate.xml
+- `test_t11_associate.py::test_best_paths` - proof-associate.xml
+- `test_t11_associate.py::test_cap_recency_bytes_purity` - proof-associate.xml
+- `test_t11_associate.py::test_evidence_unchanged` - proof-associate.xml
+- `test_t11_associate.py::test_previews[belief-statement]` - proof-associate.xml
+- `test_t11_associate.py::test_previews[commitment-what]` - proof-associate.xml
+- `test_t11_associate.py::test_previews[episode-text]` - proof-associate.xml
+- `test_t11_associate.py::test_previews[impression-statement]` - proof-associate.xml
+- `test_t11_associate.py::test_previews[observation-bytes_ref]` - proof-associate.xml
+- `test_t11_associate.py::test_previews[observation-missing]` - proof-associate.xml
+- `test_t11_associate.py::test_previews[observation-raw]` - proof-associate.xml
+- `test_t11_associate.py::test_previews[percept-reading]` - proof-associate.xml
+- `test_t11_associate.py::test_previews[procedure-statement]` - proof-associate.xml
+- `test_t11_associate.py::test_previews[ruling-decision]` - proof-associate.xml
+- `test_t11_associate.py::test_previews[thread-question]` - proof-associate.xml
+- `test_t11_associate.py::test_superseded_and_hidden` - proof-associate.xml
+- `test_t11_associate.py::test_walk` - proof-associate.xml
+- `test_t11_links.py::test_automatic_from[False]` - proof-links.xml
+- `test_t11_links.py::test_automatic_from[True]` - proof-links.xml
+- `test_t11_links.py::test_duplicate_and_layer` - proof-links.xml
+- `test_t11_links.py::test_kind_rules[about-belief-commitment-True]` - proof-links.xml
+- `test_t11_links.py::test_kind_rules[about-belief-observation-True]` - proof-links.xml
+- `test_t11_links.py::test_kind_rules[about-belief-ruling-True]` - proof-links.xml
+- `test_t11_links.py::test_kind_rules[about-belief-thread-True]` - proof-links.xml
+- `test_t11_links.py::test_kind_rules[about-commitment-commitment-True]` - proof-links.xml
+- `test_t11_links.py::test_kind_rules[about-commitment-observation-True]` - proof-links.xml
+- `test_t11_links.py::test_kind_rules[about-commitment-ruling-True]` - proof-links.xml
+- `test_t11_links.py::test_kind_rules[about-commitment-thread-True]` - proof-links.xml
+- `test_t11_links.py::test_kind_rules[about-thread-commitment-True]` - proof-links.xml
+- `test_t11_links.py::test_kind_rules[about-thread-observation-True]` - proof-links.xml
+- `test_t11_links.py::test_kind_rules[about-thread-ruling-True]` - proof-links.xml
+- `test_t11_links.py::test_kind_rules[about-thread-thread-True]` - proof-links.xml
+- `test_t11_links.py::test_kind_rules[cites-belief-commitment-True]` - proof-links.xml
+- `test_t11_links.py::test_kind_rules[cites-belief-observation-True]` - proof-links.xml
+- `test_t11_links.py::test_kind_rules[cites-belief-ruling-True]` - proof-links.xml
+- `test_t11_links.py::test_kind_rules[cites-belief-thread-True]` - proof-links.xml
+- `test_t11_links.py::test_kind_rules[cites-commitment-commitment-True]` - proof-links.xml
+- `test_t11_links.py::test_kind_rules[cites-commitment-observation-True]` - proof-links.xml
+- `test_t11_links.py::test_kind_rules[cites-commitment-ruling-True]` - proof-links.xml
+- `test_t11_links.py::test_kind_rules[cites-commitment-thread-True]` - proof-links.xml
+- `test_t11_links.py::test_kind_rules[cites-thread-commitment-True]` - proof-links.xml
+- `test_t11_links.py::test_kind_rules[cites-thread-observation-True]` - proof-links.xml
+- `test_t11_links.py::test_kind_rules[cites-thread-ruling-True]` - proof-links.xml
+- `test_t11_links.py::test_kind_rules[cites-thread-thread-True]` - proof-links.xml
+- `test_t11_links.py::test_kind_rules[from-belief-commitment-False]` - proof-links.xml
+- `test_t11_links.py::test_kind_rules[from-belief-observation-False]` - proof-links.xml
+- `test_t11_links.py::test_kind_rules[from-belief-ruling-False]` - proof-links.xml
+- `test_t11_links.py::test_kind_rules[from-belief-thread-False]` - proof-links.xml
+- `test_t11_links.py::test_kind_rules[from-commitment-commitment-False]` - proof-links.xml
+- `test_t11_links.py::test_kind_rules[from-commitment-observation-False]` - proof-links.xml
+- `test_t11_links.py::test_kind_rules[from-commitment-ruling-False]` - proof-links.xml
+- `test_t11_links.py::test_kind_rules[from-commitment-thread-True]` - proof-links.xml
+- `test_t11_links.py::test_kind_rules[from-thread-commitment-False]` - proof-links.xml
+- `test_t11_links.py::test_kind_rules[from-thread-observation-False]` - proof-links.xml
+- `test_t11_links.py::test_kind_rules[from-thread-ruling-False]` - proof-links.xml
+- `test_t11_links.py::test_kind_rules[from-thread-thread-False]` - proof-links.xml
+- `test_t11_links.py::test_kind_rules[serves-belief-commitment-False]` - proof-links.xml
+- `test_t11_links.py::test_kind_rules[serves-belief-observation-False]` - proof-links.xml
+- `test_t11_links.py::test_kind_rules[serves-belief-ruling-False]` - proof-links.xml
+- `test_t11_links.py::test_kind_rules[serves-belief-thread-False]` - proof-links.xml
+- `test_t11_links.py::test_kind_rules[serves-commitment-commitment-True]` - proof-links.xml
+- `test_t11_links.py::test_kind_rules[serves-commitment-observation-False]` - proof-links.xml
+- `test_t11_links.py::test_kind_rules[serves-commitment-ruling-True]` - proof-links.xml
+- `test_t11_links.py::test_kind_rules[serves-commitment-thread-True]` - proof-links.xml
+- `test_t11_links.py::test_kind_rules[serves-thread-commitment-True]` - proof-links.xml
+- `test_t11_links.py::test_kind_rules[serves-thread-observation-False]` - proof-links.xml
+- `test_t11_links.py::test_kind_rules[serves-thread-ruling-True]` - proof-links.xml
+- `test_t11_links.py::test_kind_rules[serves-thread-thread-True]` - proof-links.xml
+- `test_t11_links.py::test_link_refusals[change0-bad_type]` - proof-links.xml
+- `test_t11_links.py::test_link_refusals[change1-bad_type]` - proof-links.xml
+- `test_t11_links.py::test_link_refusals[change2-schema]` - proof-links.xml
+- `test_t11_links.py::test_link_refusals[change3-schema]` - proof-reason.xml
+- `test_t11_links.py::test_link_refusals[change4-unknown_record]` - proof-links.xml
+- `test_t11_links.py::test_link_refusals[change5-self_link]` - proof-links.xml
+- `test_t11_links.py::test_link_refusals[change6-wrong_kind]` - proof-links.xml
+- `test_t11_links.py::test_schema_six_refused` - proof-links.xml
