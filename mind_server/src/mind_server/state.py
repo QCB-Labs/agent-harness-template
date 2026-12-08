@@ -52,7 +52,7 @@ def read_state(store):
         for record in ledger_rows(path):
             if record.get('kind') == 'link':
                 links.append(record)
-            elif 'id' in record:
+            if 'id' in record:
                 records[record['id']] = record
     return fold(records), links
 
@@ -82,7 +82,7 @@ def recover(store):
             for entry in ledger_rows(path):
                 audited.update(entry.get('landed', []))
                 audited.update(entry.get('refused', []))
-        missing = [r['id'] for r in [*records.values(), *links] if r['id'] not in audited]
+        missing = list(dict.fromkeys(r['id'] for r in [*records.values(), *links] if r['id'] not in audited))
         if missing:
             store.audit(dict(call='recovery', input=None, output=None,
                              landed=missing, refused=[], recovered=True))

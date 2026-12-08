@@ -94,3 +94,67 @@ def test_final_supersession(config,rel,check):
     record.update(contests=a,supersedes=a)
     with pytest.raises(Refused) as error: propose(store,'belief',record)
     assert error.value.check=='contest_and_supersede'
+
+def matter(kind, **changes):
+    content=({'question':'why','closes_when':'known','default_if_untouched':'wait'} if kind=='thread' else {'to':'friend','what':'help','by':'2030-01-01T00:00:00Z','evidence_of_done':'record'})
+    record=dict(domain=['self'],provenance={'type':'inference','source':{'kind':'self'}},content=content,derived_from=[])
+    record.update(changes)
+    return dict(kind=kind,record=record)
+
+
+@pytest.mark.asyncio
+async def test_matter_validation(config):
+    from mind_server.server import MindServer
+    server=MindServer(config); config.layers.L2=True
+    args=matter('thread'); del args['record']['derived_from']
+    result=await server.call_tool('propose',args)
+    assert result.get('id','').startswith('thr_')
+    for missing,check in [('default_if_untouched','no_default'),('question','schema'),('closes_when','schema')]:
+        args=matter('thread'); del args['record']['content'][missing]
+        assert (await server.call_tool('propose',args))['failed_check']==check
+    assert (await server.call_tool('propose',matter('commitment')))['failed_check']=='no_promise'
+    args=matter('commitment'); args['record']['content']['by']='tomorrow'
+    assert (await server.call_tool('propose',args))['failed_check']=='schema'
+    args=matter('thread'); args['record']['derived_from']=['absent']
+    assert (await server.call_tool('propose',args))['failed_check']=='unknown_record'
+    config.layers.L2=False
+    for kind in ('thread','commitment'):
+        assert (await server.call_tool('propose',matter(kind)))['failed_check']=='layer_disabled'
+
+
+@pytest.mark.asyncio
+async def test_closing_matters(config):
+    from mind_server.server import MindServer
+    server=MindServer(config); config.layers.L2=True
+    episode=server.store.append('episodes',dict(kind='episode',at='now'),'epi_')['id']
+    thread=(await server.call_tool('propose',matter('thread')))['id']
+    args=matter('commitment'); args['record']['derived_from']=[episode]
+    commitment=(await server.call_tool('propose',args))['id']
+    assert read_state(server.store)[0][commitment]['authority']==dict(instruction=False,factual_evidence=False)
+    assert (await server.call_tool('commitment_close',dict(id=commitment,how='done')))['failed_check']=='no_evidence'
+    assert (await server.call_tool('commitment_close',dict(id=commitment,how='done',evidence=['absent'])))['failed_check']=='no_evidence'
+    assert (await server.call_tool('thread_close',dict(id=commitment,how='answered')))['failed_check']=='wrong_kind'
+    for name,identifier,how,extra in [('thread_close',thread,'answered',{'note':'yes'}),('commitment_close',commitment,'done',{'evidence':[episode]})]:
+        args=dict(id=identifier,how=how,**extra)
+        assert (await server.call_tool(name,args))['id'].startswith('evt_')
+        assert (await server.call_tool(name,args))['failed_check']=='already_closed'
+        config.layers.L2=False
+        assert (await server.call_tool(name,args))['failed_check']=='layer_disabled'
+        config.layers.L2=True
+    assert server.open_threads()['entries']==[] and server.open_commitments()['entries']==[]
+
+
+def test_resources_order_and_cap(config):
+    from mind_server.server import MindServer
+    server=MindServer(config)
+    for index in reversed(range(52)):
+        for kind in ('thread','commitment'):
+            content=matter(kind)['record']['content']
+            if kind=='commitment': content['by']=f'{2000+index}-01-01T00:00:00Z'
+            server.store.append(kind+'s',dict(kind=kind,at=f'{index:03}',content=content),'x_')
+    threads=server.open_threads(); commitments=server.open_commitments()
+    assert len(threads['entries'])==len(commitments['entries'])==50
+    assert threads['omitted']==commitments['omitted']==2
+    assert [r['at'] for r in threads['entries']]==[f'{i:03}' for i in range(50)]
+    assert [r['by'] for r in commitments['entries']]==[f'{2000+i}-01-01T00:00:00Z' for i in range(50)]
+    assert commitments['entries'][0]['overdue'] and not commitments['entries'][-1]['overdue']

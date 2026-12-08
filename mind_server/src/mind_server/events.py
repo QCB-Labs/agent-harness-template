@@ -27,3 +27,22 @@ def resolve(store, winner, loser, reason):
         if not any(set(pair) == {winner, loser} for pair in contest_pairs(records)):
             raise Refused('no_contest', 'No open contest between these records.')
         return event(store, 'resolve', winner=winner, loser=loser, reason=reason)
+
+
+def close(store, kind, identifier, how, **extra):
+    if not store.config.layers.L2:
+        raise Refused('layer_disabled', 'Lifecycle writes are disabled.')
+    with store.lock:
+        records, _ = read_state(store)
+        if identifier not in records:
+            raise Refused('unknown_record', 'Target does not exist.')
+        record = records[identifier]
+        if record['kind'] != kind:
+            raise Refused('wrong_kind', 'Target has the wrong kind.')
+        if not record['open']:
+            raise Refused('already_closed', 'Target is already closed.')
+        if kind == 'commitment' and how == 'done':
+            evidence = extra.get('evidence') or []
+            if not evidence or any(i not in records for i in evidence):
+                raise Refused('no_evidence', 'Done requires existing evidence records.')
+        return event(store, kind + '_close', target=identifier, how=how, **extra)

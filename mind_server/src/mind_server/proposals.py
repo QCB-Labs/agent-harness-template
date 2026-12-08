@@ -6,10 +6,11 @@ from .config import Domain
 from .store import SERVER_FIELDS, Refused
 from .server_io import utc_now
 
-Kind = Literal['percept', 'episode', 'belief', 'impression', 'procedure', 'ruling']
+Kind = Literal['percept', 'episode', 'belief', 'impression', 'procedure', 'ruling', 'thread', 'commitment']
 KINDS = {'percept': ('percepts','per_','reading'), 'episode': ('episodes','epi_','text'),
          'belief': ('beliefs','bel_','statement'), 'impression': ('beliefs','imp_','statement'),
          'procedure': ('beliefs','pro_','statement'), 'ruling': ('rulings','rul_','decision')}
+KINDS.update(thread=('threads','thr_','question'), commitment=('commitments','com_','what'))
 TYPES = ['testimony','system_state','inference','generalisation','self_report','interpretation','direct_observation']
 SOURCE = {'type':'object', 'properties': {'kind': {'enum':['self','operator','resident','site','subagent','unknown']},
                                        'id': {'type':'string'}}, 'required':['kind'], 'additionalProperties':False}
@@ -39,11 +40,14 @@ def propose(store, kind, record):
     if kind != 'ruling':
         provenance['properties']['type'] = {'enum':TYPES}
         provenance['required'].append('type')
-    content_keys = [body, 'reason'] if kind == 'ruling' else [body]
+    record = dict(record)
+    if kind == 'thread':
+        record.setdefault('derived_from', [])
+    content_keys = ({'thread':['question','closes_when','default_if_untouched'], 'commitment':['to','what','by','evidence_of_done']}.get(kind) or ([body, 'reason'] if kind == 'ruling' else [body]))
     properties = {'domain':{'type':'array','items':{'enum':list(Domain.__args__)}},
                   'derived_from':{'type':'array','items':REFERENCE}, 'provenance':provenance,
                   'content':{'type':'object', 'properties':{k:{'type':'string'} for k in content_keys},
-                             'required':content_keys, 'additionalProperties':False}, 'claim_type':{'const':'positive'}}
+                             'required':([] if kind == 'thread' else content_keys), 'additionalProperties':False}, 'claim_type':{'const':'positive'}}
     properties.update({k:{} for k in SERVER_FIELDS})
     properties.update({k:{'type':'string'} for k in ('contests','supersedes')})
     try:
@@ -51,6 +55,20 @@ def propose(store, kind, record):
                           'required':['domain','derived_from','provenance','content'], 'additionalProperties':False})
     except ValidationError as error:
         raise Refused('schema', error.message) from error
+    content=record['content']
+    if kind == 'thread':
+        if any(not content.get(k) for k in ('question','closes_when')):
+            raise Refused('schema','Thread question and closing condition are required.')
+        if not content.get('default_if_untouched'):
+            raise Refused('no_default','A thread needs a default.')
+    if kind == 'commitment':
+        from datetime import timezone
+        try:
+            by=datetime.fromisoformat(content['by'])
+            if by.tzinfo is None or by.utcoffset() != timedelta(0) or any(not content[k] for k in ('to','what','evidence_of_done')):
+                raise ValueError('Invalid commitment')
+        except ValueError as error:
+            raise Refused('schema','Commitment needs nonempty fields and a UTC deadline.') from error
     prov = dict(record['provenance'])
     claims = {k:v for k,v in record.items() if k in SERVER_FIELDS}
     if 'channel' in prov:
@@ -70,6 +88,8 @@ def propose(store, kind, record):
                 target=records.get(record[rel], {})
                 if kind not in ('belief','impression','procedure') or target.get('kind') not in ('belief','impression','procedure') or target.get('lifecycle') == 'superseded':
                     raise Refused(check,'Target must be live cognition.')
+        if kind == 'commitment' and not any(records.get(ref_id(r),{}).get('kind') == 'episode' for r in record['derived_from']):
+            raise Refused('no_promise','Cite an episode recording the promise.')
         ancestors, pending = {}, list(record['derived_from'])
         for ref in record['derived_from']:
             identifier = ref_id(ref)
@@ -91,13 +111,13 @@ def propose(store, kind, record):
         direct = [records[ref_id(r)]['kind'] for r in record['derived_from']]
         allowed = {'percept':['observation'], 'episode':['percept'],
                    'belief':['episode','belief','percept'], 'impression':['episode','belief','percept'],
-                   'procedure':['episode','belief','percept'], 'ruling':[]}[kind]
+                   'procedure':['episode','belief','percept'], 'ruling':[], 'thread':[], 'commitment':[]}[kind]
         roots = [r for r in ancestors.values() if r['kind'] == 'observation']
-        if (kind == 'ruling' and direct) or (kind != 'ruling' and (not direct or not any(k in allowed for k in direct) or not roots)):
+        if (kind == 'ruling' and direct) or (kind not in ('ruling','thread','commitment') and (not direct or not any(k in allowed for k in direct) or not roots)):
             raise Refused('no_chain','Required evidence chain is missing.')
         fields = {k:v for k,v in record.items() if k not in SERVER_FIELDS}
         fields.update(kind=kind, at=utc_now(), author=store.config.session.model_dump(), provenance=prov,
-                      authority=dict(instruction=False,factual_evidence=kind != 'ruling'),
+                      authority=dict(instruction=False,factual_evidence=kind not in ('ruling','thread','commitment')),
                       external_origin=any(r.get('external_origin',False) for r in ancestors.values()),
                       carried_types=sorted({r['provenance']['type'] for r in roots}), lifecycle='active',
                       claim_type=record.get('claim_type','positive'))

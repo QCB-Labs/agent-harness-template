@@ -1,5 +1,6 @@
 """Loopback MCP interface. Operator state is never exposed as a resource."""
 import json
+from typing import Literal
 from pathlib import Path
 
 from jsonschema import validate, ValidationError
@@ -28,6 +29,10 @@ class MindServer(FastMCP):
         self.tool()(self.inspect)
         self.tool()(self.recent_observations)
         self.tool()(self.resolve)
+        self.tool()(self.thread_close)
+        self.tool()(self.commitment_close)
+        self.resource('mind://threads/open')(self.open_threads)
+        self.resource('mind://commitments/open')(self.open_commitments)
         self._mcp_server.call_tool(validate_input=False)(self._transport_call)
 
     async def list_tools(self):
@@ -68,6 +73,22 @@ class MindServer(FastMCP):
     def resolve(self, winner: str, loser: str, reason: str) -> dict:
         from .events import resolve
         return resolve(self.store, winner, loser, reason)
+
+    def thread_close(self, id: str, how: Literal['answered', 'defaulted', 'dropped'], note: str | None = None) -> dict:
+        from .events import close
+        return close(self.store, 'thread', id, how, **({'note': note} if note is not None else {}))
+
+    def commitment_close(self, id: str, how: Literal['done', 'released', 'broken'], evidence: list[str] | None = None) -> dict:
+        from .events import close
+        return close(self.store, 'commitment', id, how, **({'evidence': evidence} if evidence is not None else {}))
+
+    def open_threads(self) -> dict:
+        from .resources import open_records
+        return open_records(self.store, 'thread')
+
+    def open_commitments(self) -> dict:
+        from .resources import open_records
+        return open_records(self.store, 'commitment')
 
     async def call_tool(self, name, arguments):
         tools = {tool.name: tool for tool in await self.list_tools()}
