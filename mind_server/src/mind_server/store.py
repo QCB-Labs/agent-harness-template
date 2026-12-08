@@ -50,7 +50,7 @@ class Store:
                 header = json.loads(next(stream))
             except (StopIteration, ValueError) as error:
                 raise ValueError(f'invalid ledger header: {path.name}') from error
-        if (header.get('kind') != 'ledger_header' or header.get('schema_version') != 4
+        if (not isinstance(header, dict) or header.get('kind') != 'ledger_header' or header.get('schema_version') != 4
                 or header.get('ledger') != path.stem):
             raise ValueError(f'unsupported schema_version or ledger header: {path.name}')
 

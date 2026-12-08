@@ -38,6 +38,10 @@ def test_damaged_scan(config, damage):
     assert a['degraded'] and 'observations' in a['failed'] and 'null_token' not in a
     assert s.recall('nothing', ledgers=['beliefs'])['null_token']
     assert s.store.append('threads', dict(kind='thread'), 'thr_')['id']
+    if damage == 'line':
+        path.write_bytes(b'[]\n'+data.splitlines(keepends=True)[1])
+        a = s.recall('nothing')
+        assert a['degraded'] and 'observations' in a['failed'] and 'null_token' not in a
 
 
 @pytest.mark.parametrize('ledger', ['links', 'events'])
@@ -54,12 +58,15 @@ def test_folding_damage(config, ledger, missing):
     assert a['degraded'] and a['failed'] == [ledger] and 'null_token' not in a
 
 
-def test_exact_token_and_durability(config):
+@pytest.mark.asyncio
+async def test_exact_token_and_durability(config):
     s = server(config)
-    a = s.recall('nothing', ledgers=['observations'], kinds=['observation'],
-                 since='2026-01-01T00:00:00Z', include_superseded=True)
+    a = await s.call_tool('recall', dict(query='nothing', ledgers=['observations'], kinds=['observation'],
+                 since='2026-01-01T00:00:00Z', include_superseded=True))
     rows = list(ledger_rows(s.store.root / 'tokens.jsonl'))
     assert len(rows) == 1 and rows[0]['token'] == a['null_token']
+    audit = json.loads(s.audit_path.read_bytes().splitlines()[-1])
+    assert audit['landed'] == [rows[0]['id']] and audit['output'] == a
     import hashlib
     r = rows[0]
     body = dict(query=r['query'], space=r['space'], clock=r['at'], wake=r['wake'])

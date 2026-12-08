@@ -142,6 +142,8 @@ class MindServer(FastMCP):
             schema = dict(tools[name].inputSchema, additionalProperties=False)
             validate(arguments, schema)
             result = getattr(self, name)(**arguments)
+            if name == 'recall' and 'null_token' in result:
+                landed.append(self.store.issued_tokens[result['null_token']]['id'])
             if name in ['observe', 'propose', 'resolve', 'thread_close', 'commitment_close']:
                 landed.append(result['id'])
                 if name == 'propose':

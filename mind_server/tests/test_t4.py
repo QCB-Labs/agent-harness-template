@@ -178,7 +178,12 @@ async def test_inspect_refusals(config,args,check):
 
 
 @pytest.mark.asyncio
-async def test_recent_wake_order_preview_and_limit(config):
+async def test_recent_wake_order_preview_and_limit(config, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from itertools import count
+    from mind_server import observations
+    ticks = count()
+    monkeypatch.setattr(observations, 'utc_now', lambda: (datetime(2026, 12, 8, tzinfo=timezone.utc) + timedelta(seconds=next(ticks))).isoformat())
     server=MindServer(config)
     old=capture(server)['id']
     config.session.wake+=1

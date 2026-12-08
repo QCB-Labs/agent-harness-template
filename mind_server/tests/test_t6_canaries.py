@@ -47,14 +47,32 @@ def test_missing_registered(config):
     store = Store(config)
     read_state(store)
     assert not path.exists() and 'observations' in store.failed_ledgers
+    with pytest.raises(OSError):
+        store.append('observations', dict(kind='observation'), 'obs_')
+    assert not path.exists()
 
 
-def test_unreadable_registry(config):
+def test_unreadable_registry(config, monkeypatch):
     config.layers.L3 = True
     store = Store(config)
     (Path(config.paths.install) / 'canaries.json').write_text('{broken')
     config.layers.L3 = True
     store = Store(config)
+    read_state(store)
+    assert set(SEARCHABLE) <= set(store.failed_ledgers)
+    real = Path.read_text
+    def unreadable(path, *args, **kwargs):
+        if path.name == 'canaries.json':
+            raise PermissionError('registry denied')
+        return real(path, *args, **kwargs)
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, 'read_text', unreadable)
+        store = Store(config)
+        read_state(store)
+        assert set(SEARCHABLE) <= set(store.failed_ledgers)
+        from mind_server.canaries import registered
+        assert registered(store, 'observations')
+    (Path(config.paths.install) / 'canaries.json').unlink()
     read_state(store)
     assert set(SEARCHABLE) <= set(store.failed_ledgers)
 

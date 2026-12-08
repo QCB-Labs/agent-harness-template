@@ -25,8 +25,10 @@ def registered(store, name):
         return False
     try:
         return name in registry(store)
+    except FileNotFoundError:
+        return False
     except (OSError, ValueError):
-        return (Path(store.config.paths.install) / 'canaries.json').exists()
+        return True
 
 
 def save(store, data):

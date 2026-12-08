@@ -122,3 +122,99 @@ test_byte_fixed_point_boundaries: fixedpoint — 1 failed.
 The lock mutation removes the wake transaction lock; the test checks ownership
 at allowance read, packing and accounting write, as well as concurrent totals.
 The fixed-point mutation removes JSON whitespace padding at digit boundaries.
+
+
+## Brief 68 / T6
+
+All 52 new test instances failed under targeted production regressions: 29 groups, 57 failed executions (five repeated instances exercise additional checks), no setup errors. Each run exited 1. Source bytes were restored in finally blocks; the SCRATCH runner supplies stdin=DEVNULL. Evidence: SCRATCH/mutate68.py, mutations-summary.txt and mutation-<group>.log/.xml. A final registry-I/O run corrected a runner newline-matching issue before the test was invoked; that rejected runner attempt is not proof.
+
+Groups and failures:
+
+```text
+creation: 1 failed; mind_server/tests/test_t6_canaries.py::test_creation_and_hidden
+repair-clean: 1 failed; mind_server/tests/test_t6_canaries.py::test_registry_crash[False]
+repair-dirty: 1 failed; mind_server/tests/test_t6_canaries.py::test_registry_crash[True]
+missing-report: 1 failed; mind_server/tests/test_t6_canaries.py::test_missing_registered
+registry-report: 1 failed; mind_server/tests/test_t6_canaries.py::test_unreadable_registry
+old-version: 1 failed; mind_server/tests/test_t6_canaries.py::test_version_three
+scan-count: 1 failed; mind_server/tests/test_t6_tokens.py::test_deleted_record_count
+damaged-scan: 4 failed; mind_server/tests/test_t6_tokens.py::test_damaged_scan
+folding: 4 failed; mind_server/tests/test_t6_tokens.py::test_folding_damage
+l3-token: 1 failed; mind_server/tests/test_t6_tokens.py::test_exact_token_and_durability
+token-write: 1 failed; mind_server/tests/test_t6_tokens.py::test_token_write_failure
+io: 1 failed; mind_server/tests/test_t6_tokens.py::test_l3_off_and_io_failure
+token-validity: 4 failed; mind_server/tests/test_t6_absence.py::test_invalid_token
+space: 13 failed; mind_server/tests/test_t6_absence.py::test_widened_space
+token-root: 1 failed; mind_server/tests/test_t6_absence.py::test_absence_root_and_narrowing
+model-evidence: 1 failed; mind_server/tests/test_t6_absence.py::test_absence_other_evidence
+unrestricted: 1 failed; mind_server/tests/test_t6_absence.py::test_unrestricted_token
+utf8-round: 1 failed; mind_server/tests/test_t6_blobs.py::test_blob_ranges
+bad-range: 6 failed; mind_server/tests/test_t6_blobs.py::test_blob_bad_range
+missing-blob: 2 failed; mind_server/tests/test_t6_blobs.py::test_blob_damage[missing], mind_server/tests/test_t6_blobs.py::test_blob_damage[unreadable]
+damaged-blob: 2 failed; mind_server/tests/test_t6_blobs.py::test_blob_damage[changed], mind_server/tests/test_t6_blobs.py::test_blob_damage[invalid_utf8]
+blob-kind: 1 failed; mind_server/tests/test_t6_blobs.py::test_blob_kind_and_layer
+blob-cap: 1 failed; mind_server/tests/test_t6_blobs.py::test_blob_cap_and_shared_accounting
+blob-charge: 1 failed; mind_server/tests/test_t6_blobs.py::test_blob_cap_and_shared_accounting
+hidden: 1 failed; mind_server/tests/test_t6_blobs.py::test_canaries_hidden_in_all_readers
+token-audit: 1 failed; mind_server/tests/test_t6_tokens.py::test_exact_token_and_durability
+registered-recreate: 1 failed; mind_server/tests/test_t6_canaries.py::test_missing_registered
+registry-io: 1 failed; mind_server/tests/test_t6_canaries.py::test_unreadable_registry
+header-shape: 1 failed; mind_server/tests/test_t6_tokens.py::test_damaged_scan[line]
+```
+
+Every new instance covered:
+
+```text
+mind_server.tests.test_t6_absence::test_absence_other_evidence
+mind_server.tests.test_t6_absence::test_absence_root_and_narrowing
+mind_server.tests.test_t6_absence::test_invalid_token[missing]
+mind_server.tests.test_t6_absence::test_invalid_token[server]
+mind_server.tests.test_t6_absence::test_invalid_token[unknown]
+mind_server.tests.test_t6_absence::test_invalid_token[wake]
+mind_server.tests.test_t6_absence::test_unrestricted_token
+mind_server.tests.test_t6_absence::test_widened_space[None]
+mind_server.tests.test_t6_absence::test_widened_space[changes0]
+mind_server.tests.test_t6_absence::test_widened_space[changes10]
+mind_server.tests.test_t6_absence::test_widened_space[changes12]
+mind_server.tests.test_t6_absence::test_widened_space[changes1]
+mind_server.tests.test_t6_absence::test_widened_space[changes2]
+mind_server.tests.test_t6_absence::test_widened_space[changes3]
+mind_server.tests.test_t6_absence::test_widened_space[changes4]
+mind_server.tests.test_t6_absence::test_widened_space[changes5]
+mind_server.tests.test_t6_absence::test_widened_space[changes6]
+mind_server.tests.test_t6_absence::test_widened_space[changes7]
+mind_server.tests.test_t6_absence::test_widened_space[changes8]
+mind_server.tests.test_t6_absence::test_widened_space[changes9]
+mind_server.tests.test_t6_blobs::test_blob_bad_range[args0]
+mind_server.tests.test_t6_blobs::test_blob_bad_range[args1]
+mind_server.tests.test_t6_blobs::test_blob_bad_range[args2]
+mind_server.tests.test_t6_blobs::test_blob_bad_range[args3]
+mind_server.tests.test_t6_blobs::test_blob_bad_range[args4]
+mind_server.tests.test_t6_blobs::test_blob_bad_range[args5]
+mind_server.tests.test_t6_blobs::test_blob_cap_and_shared_accounting
+mind_server.tests.test_t6_blobs::test_blob_damage[changed]
+mind_server.tests.test_t6_blobs::test_blob_damage[invalid_utf8]
+mind_server.tests.test_t6_blobs::test_blob_damage[missing]
+mind_server.tests.test_t6_blobs::test_blob_damage[unreadable]
+mind_server.tests.test_t6_blobs::test_blob_kind_and_layer
+mind_server.tests.test_t6_blobs::test_blob_ranges
+mind_server.tests.test_t6_blobs::test_canaries_hidden_in_all_readers
+mind_server.tests.test_t6_canaries::test_creation_and_hidden
+mind_server.tests.test_t6_canaries::test_missing_registered
+mind_server.tests.test_t6_canaries::test_registry_crash[False]
+mind_server.tests.test_t6_canaries::test_registry_crash[True]
+mind_server.tests.test_t6_canaries::test_unreadable_registry
+mind_server.tests.test_t6_canaries::test_version_three
+mind_server.tests.test_t6_tokens::test_damaged_scan[change_canary]
+mind_server.tests.test_t6_tokens::test_damaged_scan[line]
+mind_server.tests.test_t6_tokens::test_damaged_scan[missing]
+mind_server.tests.test_t6_tokens::test_damaged_scan[remove_canary]
+mind_server.tests.test_t6_tokens::test_deleted_record_count
+mind_server.tests.test_t6_tokens::test_exact_token_and_durability
+mind_server.tests.test_t6_tokens::test_folding_damage[False-events]
+mind_server.tests.test_t6_tokens::test_folding_damage[False-links]
+mind_server.tests.test_t6_tokens::test_folding_damage[True-events]
+mind_server.tests.test_t6_tokens::test_folding_damage[True-links]
+mind_server.tests.test_t6_tokens::test_l3_off_and_io_failure
+mind_server.tests.test_t6_tokens::test_token_write_failure
+```

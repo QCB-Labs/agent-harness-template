@@ -41,6 +41,7 @@ async def test_blob_damage(config, monkeypatch, damage):
     s = server(config)
     identifier = blob(s, '\u00e9')
     from mind_server.state import read_state
+    assert s.read_blob(identifier)['text'] == '\u00e9'
     ref = read_state(s.store)[0][identifier]['content']['bytes_ref']
     path = s.store.resolve_blob(ref['path'])
     if damage == 'missing':

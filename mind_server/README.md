@@ -1,6 +1,6 @@
 # Mind server
 
-Independent Python 3.12+ package for T1 through T4: loopback MCP identity, durable observations, proposals and evidence-chain inspection.
+Independent Python 3.12+ package for T1 through T7: loopback MCP identity, durable observations, proposals and evidence-chain inspection.
 
 Install from this repository at a reviewed, full 40-character commit:
 
@@ -25,7 +25,7 @@ external origin. Other own channels are configured explicitly.
 `whoami` reports agent, session, wake and a UTC clock. `observe` accepts exactly
 one of `raw` and `bytes_ref` (a lowercase SHA-256 digest), plus an optional domain
 list. Large text is stored verbatim as UTF-8 in immutable, hash-named blobs.
-Observations, refusals and audit entries use append-only JSONL with schema 3
+Observations, refusals and audit entries use append-only JSONL with schema 4
 headers. Success follows flush and fsync. Refusals remain durable with L1 off.
 No tool reads the audit or changes existing observations. Layer flags are visible
 only in the startup audit and operator status output.
@@ -50,7 +50,7 @@ through the chain; rulings are decisions with no evidence authority or type.
 hops. `recent_observations(limit=20)` returns this wake's newest observations
 with status and 80-character previews. Reads do not update stored records.
 
-Schema versions 1 and 2 are rejected; no migration is provided. The example ingest key
+Schema versions 1, 2 and 3 are rejected; no migration is provided. The example ingest key
 is for fixtures only. The test-only ingress validates channel and source kind
 permissions after applying the subagent wrapper. No live capture adapter,
 event deduplication, status transitions or sealing is implemented.
@@ -71,7 +71,7 @@ refusals, with ledger/kind/date filters and explicit scanned/matched counts.
 Superseded records need `include_superseded=true`; contested records stay visible.
 Proposals are limited by their entire stored JSON representation, including claims.
 
-All five memory readers share the operator-configured wake byte allowance in
+All memory readers share the operator-configured wake byte allowance in
 `state/budget.json`. Recall also shares a wake record allowance. Accounting is
 atomic under the store writer lock and survives restarts; unreadable accounting
 fails closed and is reported by the operator `status` command. Refusals and
@@ -85,8 +85,35 @@ cap cannot hold a record, as required by BUILD-SPEC section 5. At a nearly spent
 wake, inspect may return `record: null` and count the root in `left_out`.
 Tool and resource text share the same JSON serializer. It permits trailing JSON
 whitespace at digit-width boundaries so self-inclusive byte counts converge.
-No null tokens, canaries, absence claims, association or harness wiring are added.
+Association and harness wiring remain future work.
 
 T5 validation (2026-12-08): package 104 passed on Python 3.14 and 3.12
 (baseline 91 each); template 1928 passed, 1 skipped, 5 xfailed on Python 3.14.
 All 13 new test instances have targeted fail-once evidence in tests/FAIL-ONCE.md.
+
+
+T6 adds startup canaries in every searchable ledger, with exact-line SHA-256
+anchors written atomically to the private install/canaries.json. L3 enables
+checking: unreadable, malformed or unanchored ledgers are excluded individually.
+Recall reports degraded and failed ledgers for damage in its space or its
+links/events dependencies. It never issues absence evidence on a degraded read.
+A registered missing ledger is not recreated; restoring it is operator work.
+Only a header-plus-canary ledger can recover an interrupted registry write.
+Canaries never appear in answers or search counts.
+
+A complete, clean, zero-match L3 recall issues a NULL token for its exact
+ledgers/kinds/since/include_superseded space, durably stored in tokens before
+return. Absence beliefs require a token issued by this server instance in the
+current wake, and may only narrow its space. The server copies the original
+search to content.searched, preserving a supplied value as claimed_searched,
+and adds the token record as linked evidence. Beliefs built on absence beliefs
+retain that evidence chain. Tokens from another instance or wake are refused.
+
+read_blob(observation_id, offset=0, length?) is an L1 reader. It rechecks the
+whole file's hash and UTF-8 validity, then returns whole-character byte ranges.
+Start advances and end retreats to boundaries; a too-small range expands to
+finish the first character. An offset advancing to EOF is bad_range, including
+an offset inside the final character. Missing/unreadable files are blob_missing;
+hash/UTF-8 failures are blob_damaged and become recallable refusals. The entire
+serialized answer fits both the call cap and remaining shared wake bytes,
+without charging recall records. Length omitted means as much as fits.

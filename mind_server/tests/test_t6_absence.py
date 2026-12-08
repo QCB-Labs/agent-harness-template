@@ -36,11 +36,14 @@ async def test_invalid_token(config, case):
     dict(ledgers=['threads']), dict(ledgers=[]), dict(ledgers=['cards']),
     dict(kinds=None), dict(kinds=['observation']), dict(since=None),
     dict(since='2025-01-01T00:00:00Z'), dict(include_superseded=True),
-    dict(ledgers='observations'), dict(since='invalid'), dict(kinds='belief')])
+    dict(ledgers='observations'), dict(since='invalid'), dict(kinds='belief'), None, dict(extra=True)])
 async def test_widened_space(config, changes):
     s = server(config)
     r = claim(s)
-    r['content']['space'].update(changes)
+    if changes is None:
+        del r['content']['space']
+    else:
+        r['content']['space'].update(changes)
     a = await s.call_tool('propose', dict(kind='belief', record=r))
     assert a['failed_check'] == 'space_mismatch'
 
