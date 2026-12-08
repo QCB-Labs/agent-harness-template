@@ -281,3 +281,9 @@ recall's record allowance. Retrieval changes only the audit and budget state.
 Typed links are never evidence: inspect/used_in, provenance and origin walks,
 and evidence-link recovery use only derived_from. Schema 6 is refused; there
 are no migrations or live-ledger changes in this ticket.
+
+T11 validation (2026-12-08): package 356 passed on Python 3.14 and 3.12
+(baseline 277 each, +79). Template suite on Python 3.14: 1928 passed,
+1 skipped, 5 xfailed, unchanged. All 79 new instances have isolated
+fail-once evidence listed in tests/FAIL-ONCE.md. The report and detailed
+logs are in the operator's scratch-brief71 directory. No live deployment.
