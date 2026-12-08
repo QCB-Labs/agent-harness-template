@@ -142,3 +142,34 @@ async def test_ruling_and_layer_and_direct_chain(config):
     per=await server.call_tool('propose',proposal('percept',[obs]))
     bel=await server.call_tool('propose',proposal('belief',[per['id']]))
     assert bel['id'] and rows(server,'beliefs')[0]['author']['wake']==config.session.wake
+
+
+@pytest.mark.asyncio
+async def test_inspect_branching(config):
+    config.layers.L2=True
+    server=MindServer(config)
+    obs=capture(server,cards=['card'])['id']
+    ref={'id':obs,'card':'card'}
+    a=(await server.call_tool('propose',proposal('percept',[ref])))['id']
+    b=(await server.call_tool('propose',proposal('percept',[obs])))['id']
+    belief=(await server.call_tool('propose',proposal('belief',[a,b])))['id']
+    before={p.name:p.read_bytes() for p in server.store.root.glob('*.jsonl') if p.stem!='audit'}
+    one=await server.call_tool('inspect',dict(id=belief))
+    three=await server.call_tool('inspect',dict(id=belief,depth=3))
+    assert one['depth']==1 and [x['record']['id'] for x in one['back']]==[a,b]
+    assert len(three['back'])==3 and three['back'][-1]['record']['id']==obs
+    assert three['back'][-1]['via']==ref and three['back'][-1]['hops']==2
+    f=await server.call_tool('inspect',dict(id=obs,depth=3))
+    assert f['record']['used_in']==[a,b]
+    assert [x['record']['id'] for x in f['forward']]==[a,b,belief]
+    assert f['forward'][0]['via']=={'id':a,'card':'card'}
+    assert f['forward'][-1]['hops']==2
+    assert all((server.store.root/name).read_bytes()==data for name,data in before.items())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('args,check', [(dict(id='unknown'),'unknown_record'),(dict(id='unknown',depth=0),'bad_depth'),(dict(id='unknown',depth=6),'bad_depth')])
+async def test_inspect_refusals(config,args,check):
+    server=MindServer(config)
+    assert (await server.call_tool('inspect',args))['failed_check']==check
+    assert len(rows(server,'refusals'))==1

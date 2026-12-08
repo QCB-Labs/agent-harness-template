@@ -7,6 +7,7 @@ from mcp.server.fastmcp import FastMCP
 from .server_io import utc_now
 from .store import Store, Refused
 from .observations import write_observation, BytesRef
+from .queries import inspect
 from .config import Domain
 from .proposals import propose, Kind, all_records
 
@@ -21,6 +22,7 @@ class MindServer(FastMCP):
         self.tool()(self.whoami)
         self.tool()(self.observe)
         self.tool()(self.propose)
+        self.tool()(self.inspect)
 
     async def list_tools(self):
         tools = await super().list_tools()
@@ -39,6 +41,9 @@ class MindServer(FastMCP):
 
     def propose(self, kind: Kind, record: dict) -> dict:
         return propose(self.store, kind, record)
+
+    def inspect(self, id: str, depth: int = 1) -> dict:
+        return inspect(self.store, id, depth)
 
     def whoami(self) -> dict:
         return {'agent': self.config.agent, 'session': self.config.session.session,
