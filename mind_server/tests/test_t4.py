@@ -51,3 +51,94 @@ def test_effective_subagent_and_cards(config):
     assert header['schema_version'] == 2 and 'carried_types' not in header
     _, identifier = server.store.refusal('fixture', Refused('test', 'test'))
     assert identifier and 'carried_types' not in rows(server, 'refusals')[0]
+
+def proposal(kind, refs, **changes):
+    body = {'percept': {'reading': 'read'}, 'episode': {'text': 'experienced'}, 'ruling': {'decision':'choose','reason':'because'}}.get(kind, {'statement':'conclude'})
+    record = dict(domain=['self'], derived_from=refs, content=body,
+                  provenance={'source':{'kind':'self'}} if kind == 'ruling' else {'type':'inference','source':{'kind':'self'}})
+    record.update(changes)
+    return dict(kind=kind, record=record)
+
+
+@pytest.mark.asyncio
+async def test_chain_and_claims(config):
+    config.layers.L2 = True
+    server = MindServer(config)
+    obs = capture(server, channel='subagent:fixture', cards=['one'])['id']
+    per = await server.call_tool('propose', proposal('percept', [{'id':obs,'card':'one'}]))
+    epi = await server.call_tool('propose', proposal('episode', [per['id']]))
+    for kind, prefix in [('belief','bel_'),('impression','imp_'),('procedure','pro_')]:
+        args = proposal(kind, [epi['id']], external_origin=False, carried_types=[], authority={}, used_in=[],
+                        at='fake', author={}, id='fake', lifecycle='gone', claim_type='positive')
+        args['record']['provenance']['channel']='forged'
+        result = await server.call_tool('propose', args)
+        assert result['id'].startswith(prefix)
+        r = rows(server, 'beliefs')[-1]
+        assert r['external_origin'] and r['carried_types'] == ['subagent_report']
+        assert r['claimed_external_origin'] is False and r['claimed_carried_types'] == []
+        assert r['provenance']['channel']=='propose' and r['claimed_provenance_channel']=='forged'
+        assert 'used_in' not in r and r['claimed_used_in']==[] and r['authority']==dict(instruction=False,factual_evidence=True)
+    assert per['id'].startswith('per_') and epi['id'].startswith('epi_')
+    links = rows(server, 'links')
+    assert len(links)==5 and links[0]['card']=='one'
+    assert all('carried_types' not in r for r in links)
+    audit = rows(server, 'audit')[-1]
+    assert len(audit['landed'])==2 and audit['landed'][0]==result['id']
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('kind,refs,changes,check', [
+    ('belief',[],{},'no_chain'), ('percept',['unknown'],{},'unknown_record'),
+    ('belief',[],{'claim_type':'absence'},'not_built'), ('belief',[],{'contests':[]},'not_built'),
+    ('belief',[],{'supersedes':[]},'not_built'), ('percept',[],{'typo':True},'schema'),
+    ('percept',[],{'claimed_id':'x'},'reserved_field'),
+    ('percept',[],{'provenance':{'type':'subagent_report','source':{'kind':'self'}}},'schema'),
+    ('percept',[],{'provenance':{'type':'self','source':{'kind':'self'}}},'schema'),
+    ('ruling',[],{'provenance':{'type':'inference','source':{'kind':'self'}}},'schema'),
+    ('ruling',[],{'provenance':{'source':{'kind':'operator'}}},'operator_ruling_unsigned'),
+    ('thread',[],{},'schema')])
+async def test_proposal_refusals(config, kind, refs, changes, check):
+    config.layers.L2=True
+    server=MindServer(config)
+    r=await server.call_tool('propose',proposal(kind,refs,**changes))
+    assert r['failed_check']==check
+    assert rows(server,'links')==[]
+    assert len(rows(server,'refusals'))==1 and len(rows(server,'audit')[-1]['refused'])==1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('status', ['generated','unconfirmed','missing_result','delivered','failed'])
+async def test_delivery_and_card_gate(config,status):
+    config.layers.L2=True
+    server=MindServer(config)
+    obs=capture(server,status=status,cards=['yes'])['id']
+    before=(server.store.root/'observations.jsonl').read_bytes()
+    r=await server.call_tool('propose',proposal('percept',[{'id':obs,'card':'yes'}]))
+    if status in ['delivered','failed']:
+        assert r['id']
+        bad=await server.call_tool('propose',proposal('percept',[{'id':obs,'card':'no'}]))
+        assert bad['failed_check']=='card_not_in_observation'
+        assert len(rows(server,'percepts'))==1 and len(rows(server,'links'))==1
+    else:
+        assert r['failed_check']=='not_delivered'
+        assert rows(server,'percepts')==[] and rows(server,'links')==[]
+        assert rows(server,'refusals') and rows(server,'audit')[-1]['refused']
+    assert (server.store.root/'observations.jsonl').read_bytes()==before
+
+
+@pytest.mark.asyncio
+async def test_ruling_and_layer_and_direct_chain(config):
+    server=MindServer(config)
+    assert (await server.call_tool('propose',proposal('ruling',[])))['failed_check']=='layer_disabled'
+    assert len(rows(server,'refusals'))==1
+    config.layers.L2=True
+    result=await server.call_tool('propose',proposal('ruling',[]))
+    ruling=rows(server,'rulings')[0]
+    assert result['id'].startswith('rul_') and not ruling['authority']['factual_evidence']
+    assert ruling['external_origin'] is False and ruling['carried_types']==[] and 'type' not in ruling['provenance']
+    obs=capture(server)['id']
+    assert (await server.call_tool('propose',proposal('episode',[obs])))['failed_check']=='no_chain'
+    assert (await server.call_tool('propose',proposal('belief',[obs])))['failed_check']=='no_chain'
+    per=await server.call_tool('propose',proposal('percept',[obs]))
+    bel=await server.call_tool('propose',proposal('belief',[per['id']]))
+    assert bel['id'] and rows(server,'beliefs')[0]['author']['wake']==config.session.wake

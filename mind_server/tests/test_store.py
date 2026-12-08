@@ -98,5 +98,5 @@ async def test_one_audit_per_call_and_private(config):
         assert entry['input'] in [{}, {'wake': 999}]
     assert entries[1]['refused'] and entries[2]['refused']
     assert all('startup' not in json.dumps(answer) for answer in answers)
-    assert {tool.name for tool in await server.list_tools()} == {'whoami', 'observe'}
+    assert {tool.name for tool in await server.list_tools()} == {'whoami', 'observe', 'propose'}
     assert await server.list_resources() == []

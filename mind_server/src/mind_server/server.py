@@ -8,6 +8,7 @@ from .server_io import utc_now
 from .store import Store, Refused
 from .observations import write_observation, BytesRef
 from .config import Domain
+from .proposals import propose, Kind, all_records
 
 
 class MindServer(FastMCP):
@@ -19,6 +20,7 @@ class MindServer(FastMCP):
         self.store.audit({'at': utc_now(), 'startup': config.layers.model_dump()})
         self.tool()(self.whoami)
         self.tool()(self.observe)
+        self.tool()(self.propose)
 
     async def list_tools(self):
         tools = await super().list_tools()
@@ -35,6 +37,9 @@ class MindServer(FastMCP):
         return write_observation(self.store, channel='model_report', source={'kind': 'unknown', 'id': self.config.session.session},
                       raw=raw, bytes_ref=bytes_ref, domain=domain)
 
+    def propose(self, kind: Kind, record: dict) -> dict:
+        return propose(self.store, kind, record)
+
     def whoami(self) -> dict:
         return {'agent': self.config.agent, 'session': self.config.session.session,
                 'wake': self.config.session.wake, 'clock': utc_now()}
@@ -47,9 +52,11 @@ class MindServer(FastMCP):
                 raise Refused('unknown_tool', 'This tool is not available.')
             schema = dict(tools[name].inputSchema, additionalProperties=False)
             validate(arguments, schema)
-            result = self.whoami() if name == 'whoami' else self.observe(**arguments)
-            if name == 'observe':
+            result = getattr(self, name)(**arguments)
+            if name in ['observe', 'propose']:
                 landed.append(result['id'])
+                if name == 'propose':
+                    landed.extend(link['id'] for link in all_records(self.store)[1] if link['from'] == result['id'])
         except ValidationError as error:
             result, identifier = self.store.refusal(name, Refused('schema', error.message))
             refused.append(identifier)
