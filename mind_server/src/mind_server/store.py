@@ -17,7 +17,9 @@ class Refused(ValueError):
 
 
 def record_id(record, prefix):
-    canonical = json.dumps({k: v for k, v in record.items() if k != 'id'},
+    body = ({k: record.get(k) for k in ('from', 'to', 'card', 'index', 'type')}
+            if record.get('kind') == 'link' else {k: v for k, v in record.items() if k != 'id'})
+    canonical = json.dumps(body,
                            sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode('utf-8')
     return prefix + hashlib.sha256(canonical).hexdigest()[:16]
 
@@ -30,6 +32,8 @@ class Store:
         self.root.mkdir(parents=True, exist_ok=True)
         for path in self.root.glob('*.jsonl'):
             self._validate_header(path)
+        from .state import read_state
+        read_state(self)
 
     def _validate_header(self, path):
         with path.open('r', encoding='utf-8') as stream:
@@ -37,7 +41,7 @@ class Store:
                 header = json.loads(next(stream))
             except (StopIteration, ValueError) as error:
                 raise ValueError(f'invalid ledger header: {path.name}') from error
-        if (header.get('kind') != 'ledger_header' or header.get('schema_version') != 2
+        if (header.get('kind') != 'ledger_header' or header.get('schema_version') != 3
                 or header.get('ledger') != path.stem):
             raise ValueError(f'unsupported schema_version or ledger header: {path.name}')
 
@@ -48,7 +52,7 @@ class Store:
         if path.exists():
             self._validate_header(path)
         else:
-            append_json(path, {'kind': 'ledger_header', 'schema_version': 2,
+            append_json(path, {'kind': 'ledger_header', 'schema_version': 3,
                                'ledger': name, 'created_at': utc_now()})
         return path
 
@@ -56,9 +60,10 @@ class Store:
         with self.lock:
             path = self.ledger(ledger)
             identifier = record_id(record, prefix)
-            with path.open(encoding='utf-8') as stream:
-                if any(json.loads(line).get('id') == identifier for line in stream):
-                    raise Refused('id_collision', 'An id already exists in this ledger.')
+            from .state import read_state
+            records, links = read_state(self)
+            if identifier in records or any(r['id'] == identifier for r in links):
+                raise Refused('id_collision', 'An id already exists in this ledger.')
             record = dict(record, id=identifier)
             append_json(path, record)
             return record

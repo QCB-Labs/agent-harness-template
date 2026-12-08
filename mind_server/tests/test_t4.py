@@ -50,7 +50,7 @@ def test_effective_subagent_and_cards(config):
     assert error.value.check == 'ingest_not_allowed'
     assert len(rows(server, 'observations')) == 1
     header = json.loads((server.store.root/'observations.jsonl').read_text().splitlines()[0])
-    assert header['schema_version'] == 2 and 'carried_types' not in header
+    assert header['schema_version'] == 3 and 'carried_types' not in header
     _, identifier = server.store.refusal('fixture', Refused('test', 'test'))
     assert identifier and 'carried_types' not in rows(server, 'refusals')[0]
 

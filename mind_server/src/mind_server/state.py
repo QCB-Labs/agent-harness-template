@@ -1,0 +1,66 @@
+"""One byte-aware ledger reader and order-independent relationship fold."""
+import json
+
+
+def ledger_rows(path):
+    lines, offset = [], 0
+    for line in path.read_bytes().splitlines(keepends=True):
+        try:
+            record = json.loads(line) if line.strip() else None
+        except ValueError:
+            record = None
+        lines.append((offset, line, record))
+        offset += len(line)
+    torn = {r['offset'] for _, _, r in lines if isinstance(r, dict) and r.get('kind') == 'torn'}
+    for offset, line, record in lines:
+        if offset in torn or not line.strip():
+            continue
+        if not isinstance(record, dict):
+            raise ValueError(f'invalid ledger line: {path.name} offset {offset}')
+        if record.get('kind') not in ('ledger_header', 'torn'):
+            yield record
+
+
+def contest_pairs(records):
+    closed = {frozenset((r['winner'], r['loser'])) for r in records.values()
+              if r.get('kind') == 'event' and r.get('action') == 'resolve'}
+    return [(r['id'], r['contests']) for r in records.values() if r.get('contests')
+            and frozenset((r['id'], r['contests'])) not in closed]
+
+
+def fold(records):
+    superseded = {r['supersedes'] for r in records.values() if r.get('supersedes')}
+    superseded.update(r['loser'] for r in records.values() if r.get('action') == 'resolve')
+    contested = {key for pair in contest_pairs(records) for key in pair}
+    closed = {r['target'] for r in records.values()
+              if r.get('action') in ('thread_close', 'commitment_close')}
+    for identifier, record in records.items():
+        if 'lifecycle' in record:
+            record['lifecycle'] = ('superseded' if identifier in superseded else
+                                   'contested' if identifier in contested else 'active')
+        if record.get('kind') in ('thread', 'commitment'):
+            record['open'] = identifier not in closed
+    return records
+
+
+def read_state(store):
+    records, links = {}, []
+    for path in sorted(store.root.glob('*.jsonl')):
+        if path.stem == 'audit':
+            continue
+        store._validate_header(path)
+        for record in ledger_rows(path):
+            if record.get('kind') == 'link':
+                links.append(record)
+            elif 'id' in record:
+                records[record['id']] = record
+    return fold(records), links
+
+
+def derived_link(record, index, ref):
+    result = dict(kind='link', **{'from': record['id']},
+                  to=ref if isinstance(ref, str) else ref['id'],
+                  index=index, type='derived_from', reason=None, at=record['at'])
+    if isinstance(ref, dict):
+        result['card'] = ref['card']
+    return result

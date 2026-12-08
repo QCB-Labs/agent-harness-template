@@ -17,21 +17,7 @@ REFERENCE = {'oneOf':[{'type':'string'}, {'type':'object', 'properties':{'id':{'
                                         'required':['id','card'],'additionalProperties':False}]}
 
 
-def all_records(store):
-    import json
-    records, links = {}, []
-    for name in ['observations','percepts','episodes','beliefs','rulings','links','refusals']:
-        path = store.root / (name + '.jsonl')
-        if not path.exists():
-            continue
-        store._validate_header(path)
-        for line in path.read_text(encoding='utf-8').splitlines()[1:]:
-            record = json.loads(line)
-            if name == 'links':
-                links.append(record)
-            else:
-                records[record['id']] = record
-    return records, links
+from .state import read_state as all_records
 
 
 def ref_id(ref):
@@ -111,8 +97,7 @@ def propose(store, kind, record):
             fields['claimed_provenance_channel'] = claims.pop('provenance_channel')
         landed = store.record(claims, fields=fields, ledger=ledger, prefix=prefix)
         for index, ref in enumerate(record['derived_from']):
-            link = {'kind':'link','from':landed['id'],'to':ref_id(ref),'at':(datetime.fromisoformat(landed['at']) + timedelta(microseconds=index)).isoformat()}
-            if isinstance(ref, dict):
-                link['card'] = ref['card']
+            from .state import derived_link
+            link = derived_link(landed, index, ref)
             store.append('links',link,'lnk_')
         return {'id':landed['id'],'at':landed['at']}
