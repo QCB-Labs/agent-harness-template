@@ -7,8 +7,11 @@ from .config import load_config
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--config', required=True)
-    parser.add_argument('command', nargs='?', choices=['status', 'pin-foundation', 'accept-findings', 'add-ingest-key'])
+    parser.add_argument('command', nargs='?', choices=['check', 'gaps', 'status', 'backup', 'verify-backup', 'restore', 'pin-foundation', 'accept-findings', 'add-ingest-key'])
     parser.add_argument('name', nargs='?')
+    parser.add_argument('target', nargs='?')
+    parser.add_argument('--since')
+    parser.add_argument('--accept-findings', action='store_true')
     args = parser.parse_args()
     try:
         config = load_config(args.config)
@@ -39,15 +42,37 @@ def main():
         except (OSError, ValueError) as error:
             parser.error(str(error))
         return
-    if args.command == 'status':
-        from .store import Refused
-        from types import SimpleNamespace
-        from .wake_budget import read_budget
+    if args.command in ('check', 'gaps', 'status', 'backup', 'verify-backup', 'restore'):
+        from pathlib import Path
+        from .writer import WriterLock
+        from . import offline
         try:
-            budget = read_budget(SimpleNamespace(config=config))
-        except Refused as error:
-            budget = dict(refused=True, failed_check=error.check, reason=error.reason)
-        print(json.dumps({'layers': config.layers.model_dump(), 'budget': budget}))
-        return
+            with WriterLock(Path(config.paths.ledgers) / config.agent):
+                code = 0
+                if args.command == 'check':
+                    output = offline.scan(config)[0]
+                    code = 0 if output['passed'] else 1
+                elif args.command == 'gaps':
+                    output = offline.gaps(config, args.since)
+                elif args.command == 'status':
+                    output = offline.status(config)
+                    code = 2 if output['warning'] else 0
+                else:
+                    from . import backups
+                    if args.command == 'backup':
+                        output = backups.backup(config, args.config, args.name, args.accept_findings)
+                    elif args.command == 'verify-backup':
+                        if not args.name:
+                            raise ValueError('verify-backup requires a folder')
+                        output = backups.verify_backup(args.name)
+                        code = 0 if output['passed'] else 1
+                    else:
+                        if not args.name or not args.target:
+                            raise ValueError('restore requires backup and target folders')
+                        output = backups.restore(args.name, args.target, args.accept_findings)
+                print(json.dumps(output))
+                return code
+        except (OSError, ValueError) as error:
+            parser.error(str(error))
     from .server import MindServer
     MindServer(config).run(transport='streamable-http')

@@ -178,6 +178,7 @@ async def test_resource_refusal_and_unreadable(config, config_path, monkeypatch,
     from mind_server.cli import main
     import sys
     monkeypatch.setattr(sys, 'argv', ['mind-server', '--config', str(config_path), 'status'])
+    s.store.close()  # Offline status takes the writer lock.
     main()
     assert json.loads(capsys.readouterr().out)['budget']['failed_check']=='budget_state_unreadable'
     from mcp.shared.memory import create_connected_server_and_client_session

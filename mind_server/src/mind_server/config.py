@@ -37,6 +37,7 @@ class Layers(Strict):
 
 
 class Limits(Strict):
+    disk_warn_bytes: int = Field(default=1000000000, ge=0)
     max_inline_bytes: int = Field(ge=0)
     recall_per_call: int = Field(gt=0)
     recall_per_wake: int = Field(gt=0)
@@ -81,7 +82,12 @@ class Capture(Strict):
     source_kinds: dict[str, str] = Field(default_factory=dict)
 
 
+class Backup(Strict):
+    default_dir: str | None = None
+
+
 class Config(Strict):
+    backup: Backup = Field(default_factory=Backup)
     memory_tools: list[str] = Field(default_factory=list)
     capture: Capture = Field(default_factory=Capture)
     foundation: Foundation
@@ -111,4 +117,6 @@ def load_config(path):
         setattr(config.paths, name, str((path.parent / value).resolve()))
     config.foundation.path = str((path.parent / config.foundation.path).resolve())
     config.capture.transcripts = str((path.parent / config.capture.transcripts).resolve())
+    if config.backup.default_dir is not None:
+        config.backup.default_dir = str((path.parent / config.backup.default_dir).resolve())
     return config
