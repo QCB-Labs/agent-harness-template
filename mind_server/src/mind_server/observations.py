@@ -13,7 +13,25 @@ class BytesRef(Strict):
     sha256: Annotated[str, Field(pattern=r'^[0-9a-f]{64}$')]
 
 
-def ingest(store, *, channel, source, raw=None, bytes_ref=None, domain=None, event=None):
+def ingest(store, *, key, channel, source, event, status, route, raw=None, bytes_ref=None, cards=None):
+    from .ingress import Request
+    try:
+        request = Request.model_validate(dict(key=key, channel=channel, source=source, event=event,
+                                             status=status, route=route, cards=cards))
+    except ValueError as error:
+        raise Refused('schema', str(error)) from error
+    source = request.source.model_dump(exclude_none=True)
+    if channel.startswith('subagent:'):
+        source['kind'] = 'subagent'
+    allowed = store.config.ingest.keys.get(key)
+    if allowed is None or channel not in allowed.channels or source['kind'] not in allowed.source_kinds:
+        raise Refused('ingest_not_allowed', 'Key does not permit this channel and source kind.')
+    return write_observation(store, channel=channel, source=source, raw=raw, bytes_ref=bytes_ref,
+                             event=event, status=status, route=route, cards=cards)
+
+
+def write_observation(store, *, channel, source, raw=None, bytes_ref=None, domain=None,
+                      event=None, status='delivered', route='model', cards=None):
     config = store.config
     if not config.layers.L1:
         raise Refused('layer_disabled', 'Observation writes are disabled.', 'Ask the operator to enable observation writes.')
@@ -51,12 +69,16 @@ def ingest(store, *, channel, source, raw=None, bytes_ref=None, domain=None, eve
         if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != ref.sha256:
             raise Refused('invalid_blob', 'Blob must exist and match its SHA-256 digest.')
         content = {'bytes_ref': {'sha256': ref.sha256, 'path': 'blobs/' + ref.sha256}}
+    if cards is not None:
+        content['cards'] = cards
+    provenance_type = 'subagent_report' if channel.startswith('subagent:') else 'direct_observation'
     fields = {'kind': 'observation', 'at': utc_now(), 'author': config.session.model_dump(),
               'domain': domains, 'derived_from': [],
-              'provenance': {'type': 'direct_observation', 'channel': channel, 'source': source},
+              'provenance': {'type': provenance_type, 'channel': channel, 'source': source},
               'authority': {'instruction': False, 'factual_evidence': True},
               'external_origin': not entry.own if entry else True, 'lifecycle': 'active',
-              'content': content, 'event': event}
+              'content': content, 'event': event, 'status': status, 'route': route,
+              'carried_types': [provenance_type]}
     with store.lock:
         record = store.record({}, fields=fields)
     return {'id': record['id'], 'at': record['at']}

@@ -7,7 +7,7 @@ from threading import RLock
 
 from .server_io import append_json, utc_now
 
-SERVER_FIELDS = {'id', 'at', 'author', 'used_in', 'authority', 'external_origin', 'lifecycle'}
+SERVER_FIELDS = {'id', 'at', 'author', 'used_in', 'authority', 'external_origin', 'carried_types', 'lifecycle'}
 
 
 class Refused(ValueError):
@@ -37,7 +37,7 @@ class Store:
                 header = json.loads(next(stream))
             except (StopIteration, ValueError) as error:
                 raise ValueError(f'invalid ledger header: {path.name}') from error
-        if (header.get('kind') != 'ledger_header' or header.get('schema_version') != 1
+        if (header.get('kind') != 'ledger_header' or header.get('schema_version') != 2
                 or header.get('ledger') != path.stem):
             raise ValueError(f'unsupported schema_version or ledger header: {path.name}')
 
@@ -48,7 +48,7 @@ class Store:
         if path.exists():
             self._validate_header(path)
         else:
-            append_json(path, {'kind': 'ledger_header', 'schema_version': 1,
+            append_json(path, {'kind': 'ledger_header', 'schema_version': 2,
                                'ledger': name, 'created_at': utc_now()})
         return path
 

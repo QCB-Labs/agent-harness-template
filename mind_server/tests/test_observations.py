@@ -20,9 +20,9 @@ async def test_defaults_immutable_audit(config):
     assert result == {'id': record['id'], 'at': record['at']}
     assert record == {'kind': 'observation', 'id': result['id'], 'at': result['at'],
                       'author': config.session.model_dump(), 'domain': ['self'], 'derived_from': [],
-                      'provenance': {'type': 'direct_observation', 'channel': 'model_report', 'source': {'session': config.session.session}},
+                      'provenance': {'type': 'direct_observation', 'channel': 'model_report', 'source': {'kind': 'unknown', 'id': config.session.session}},
                       'authority': {'instruction': False, 'factual_evidence': True}, 'external_origin': True,
-                      'lifecycle': 'active', 'content': {'raw': 'verbatim é'}, 'event': None}
+                      'lifecycle': 'active', 'content': {'raw': 'verbatim é'}, 'event': None, 'status': 'delivered', 'route': 'model', 'carried_types': ['direct_observation']}
     before = (server.store.root / 'observations.jsonl').read_bytes()
     assert (await server.call_tool('update', {'id': result['id'], 'raw': 'changed'}))['refused']
     assert (server.store.root / 'observations.jsonl').read_bytes() == before
@@ -52,16 +52,15 @@ def test_ingest_cannot_set_trusted_fields(config, field):
 def test_channels_event_and_domain(config):
     config.channels['private_thought'] = Channel(domain=['self'], own=True)
     server = MindServer(config)
-    event = {'client': 'fixture', 'conversation': 'c', 'call': '1'}
+    event = {'client': 'fixture', 'conversation': 'c', 'call': '1', 'part': 0}
     for channel in ['private_thought', 'memory', 'unknown']:
-        ingest(server.store, channel=channel, source={'fixture': True}, raw='x', event=event)
+        ingest(server.store, key='test', channel=channel, source={'kind': 'unknown'},
+               raw='x', event=event, status='delivered', route='boundary')
     own, memory, unknown = records(server)
     assert own['external_origin'] is False
     assert memory['external_origin'] is True and unknown['external_origin'] is True
     assert own['domain'] == ['self'] and unknown['domain'] == ['system']
-    assert all(r['event'] == event and r['provenance']['source'] == {'fixture': True} for r in records(server))
-    ingest(server.store, channel='unknown', source={}, raw='x', domain=['task'])
-    assert records(server)[-1]['domain'] == ['task']
+    assert all(r['event'] == event and r['provenance']['source'] == {'kind': 'unknown'} for r in records(server))
 
 
 @pytest.mark.asyncio

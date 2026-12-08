@@ -6,7 +6,7 @@ from jsonschema import validate, ValidationError
 from mcp.server.fastmcp import FastMCP
 from .server_io import utc_now
 from .store import Store, Refused
-from .observations import ingest, BytesRef
+from .observations import write_observation, BytesRef
 from .config import Domain
 
 
@@ -32,7 +32,7 @@ class MindServer(FastMCP):
 
     def observe(self, raw: str | None = None, bytes_ref: BytesRef | None = None,
                 domain: list[Domain] | None = None) -> dict:
-        return ingest(self.store, channel='model_report', source={'session': self.config.session.session},
+        return write_observation(self.store, channel='model_report', source={'kind': 'unknown', 'id': self.config.session.session},
                       raw=raw, bytes_ref=bytes_ref, domain=domain)
 
     def whoami(self) -> dict:

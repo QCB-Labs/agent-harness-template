@@ -47,6 +47,15 @@ class Channel(Strict):
     own: bool
 
 
+class IngestKey(Strict):
+    channels: list[str]
+    source_kinds: list[Literal['self', 'operator', 'resident', 'site', 'subagent', 'unknown']]
+
+
+class Ingest(Strict):
+    keys: dict[str, IngestKey]
+
+
 class Config(Strict):
     agent: str
     session: Session
@@ -55,6 +64,7 @@ class Config(Strict):
     layers: Layers
     limits: Limits
     channels: dict[str, Channel]
+    ingest: Ingest
 
     @model_validator(mode='after')
     def safe_names_and_channels(self):
