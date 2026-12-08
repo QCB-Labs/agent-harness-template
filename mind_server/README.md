@@ -117,3 +117,11 @@ an offset inside the final character. Missing/unreadable files are blob_missing;
 hash/UTF-8 failures are blob_damaged and become recallable refusals. The entire
 serialized answer fits both the call cap and remaining shared wake bytes,
 without charging recall records. Length omitted means as much as fits.
+
+
+T6 validation (2026-12-08): package 156 passed on Python 3.14 and 3.12
+(baseline 104 instances each; one existing 3.12 ordering fixture corrected).
+Template: 1928 passed, 1 skipped, 5 xfailed on Python 3.14, unchanged from T5.
+All 52 new instances have targeted fail-once evidence: 29 mutation groups,
+57 failed executions including repeated checks, with exact source restoration.
+See tests/FAIL-ONCE.md; the full run report is SCRATCH/REPORT-68.md.
