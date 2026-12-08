@@ -49,6 +49,8 @@ class Store:
             self.integrity_findings.append(dict(kind='parse_failure', reason=str(error)))
             state_file(self, 'integrity', dict(findings=self.integrity_findings, passed=False))
             return
+        from .foundation import initialize as initialize_foundation
+        initialize_foundation(self)
         from .canaries import initialize
         initialize(self)
         self.ledger('tokens')

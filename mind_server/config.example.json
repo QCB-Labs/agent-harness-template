@@ -1,1 +1,67 @@
-{"agent": "example-agent", "session": {"model": "example-model", "session": "s-001", "wake": 1}, "bind": {"host": "127.0.0.1", "port": 8765}, "paths": {"ledgers": "ledgers", "install": "install", "state": "state"}, "layers": {"L1": true, "L2": false, "L3": false}, "limits": {"max_inline_bytes": 16000, "recall_per_call": 20, "recall_per_wake": 200, "answer_bytes": 20000, "wake_bytes": 48000, "inspect_entries": 50, "inspect_bytes": 16000}, "channels": {"model_report": {"domain": ["self"], "own": false}, "memory": {"domain": ["self"], "own": false}}, "ingest": {"keys": {"test": {"channels": ["memory", "private_thought", "unknown", "subagent:fixture", "tool:fixture.read"], "source_kinds": ["self", "unknown", "site", "subagent"]}}}}
+{
+  "agent": "example-agent",
+  "session": {
+    "model": "example-model",
+    "session": "s-001",
+    "wake": 1
+  },
+  "bind": {
+    "host": "127.0.0.1",
+    "port": 8765
+  },
+  "paths": {
+    "ledgers": "ledgers",
+    "install": "install",
+    "state": "state"
+  },
+  "layers": {
+    "L1": true,
+    "L2": false,
+    "L3": false
+  },
+  "limits": {
+    "max_inline_bytes": 16000,
+    "recall_per_call": 20,
+    "recall_per_wake": 200,
+    "answer_bytes": 20000,
+    "wake_bytes": 48000,
+    "inspect_entries": 50,
+    "inspect_bytes": 16000
+  },
+  "channels": {
+    "model_report": {
+      "domain": [
+        "self"
+      ],
+      "own": false
+    },
+    "memory": {
+      "domain": [
+        "self"
+      ],
+      "own": false
+    }
+  },
+  "ingest": {
+    "keys": {
+      "test": {
+        "channels": [
+          "memory",
+          "private_thought",
+          "unknown",
+          "subagent:fixture",
+          "tool:fixture.read"
+        ],
+        "source_kinds": [
+          "self",
+          "unknown",
+          "site",
+          "subagent"
+        ]
+      }
+    }
+  },
+  "foundation": {
+    "path": "foundation.txt"
+  }
+}

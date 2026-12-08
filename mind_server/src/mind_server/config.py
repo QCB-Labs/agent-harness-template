@@ -68,7 +68,12 @@ class Ingest(Strict):
     keys: dict[str, IngestKey]
 
 
+class Foundation(Strict):
+    path: str
+
+
 class Config(Strict):
+    foundation: Foundation
     agent: str
     session: Session
     bind: Bind
@@ -93,4 +98,5 @@ def load_config(path):
     config = Config.model_validate(json.loads(path.read_text(encoding='utf-8')))
     for name, value in config.paths.model_dump().items():
         setattr(config.paths, name, str((path.parent / value).resolve()))
+    config.foundation.path = str((path.parent / config.foundation.path).resolve())
     return config

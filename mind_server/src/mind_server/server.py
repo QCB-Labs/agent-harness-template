@@ -35,6 +35,7 @@ class MindServer(FastMCP):
         self.tool()(self.resolve)
         self.tool()(self.thread_close)
         self.tool()(self.commitment_close)
+        self.resource('mind://foundation')(self._foundation_text)
         self.resource('mind://threads/open')(self._threads_text)
         self.resource('mind://commitments/open')(self._commitments_text)
         self._mcp_server.call_tool(validate_input=False)(self._transport_call)
@@ -92,8 +93,13 @@ class MindServer(FastMCP):
     def whoami(self) -> dict:
         result = {'agent': self.config.agent, 'session': self.config.session.session,
                   'wake': self.config.session.wake, 'clock': utc_now()}
-        if self.store.integrity_failed:
-            result.update(findings=self.store.integrity_findings, passed=False)
+        from .foundation import view
+        findings = list(self.store.integrity_findings)
+        foundation = view(self.store)
+        if foundation['error']:
+            findings.append(dict(kind='foundation', reason=foundation['error']))
+        if findings:
+            result.update(findings=findings, passed=False)
         return result
 
     def resolve(self, winner: str, loser: str, reason: str) -> dict:
@@ -116,6 +122,34 @@ class MindServer(FastMCP):
         from .resources import open_records
         return self._open_resource('commitment')
 
+    def foundation(self) -> dict:
+        from .foundation import view
+        return self._integrity_resource('mind://foundation', lambda: view(self.store))
+
+    def _foundation_text(self) -> str:
+        from .budgets import serialize
+        return serialize(self.foundation())
+
+    def _integrity_resource(self, name, reader):
+        if self.store.integrity_failed:
+            return dict(refused=True, failed_check='integrity_failed')
+        from .wake_budget import read_budget, write_budget, spent
+        from .budgets import measure
+        refused = []
+        with self.store.lock:
+            try:
+                data = read_budget(self.store)
+                remaining = self.config.limits.wake_bytes - data['bytes_spent']
+                result = measure(reader(), remaining, None)
+                if result['bytes'] > min(self.config.limits.answer_bytes, remaining):
+                    raise spent(self.store, data)
+                write_budget(self.store, dict(data, bytes_spent=data['bytes_spent'] + result['bytes']))
+            except Refused as error:
+                result, identifier = self.store.refusal(name, error)
+                refused.append(identifier)
+            self.store.audit(dict(at=utc_now(), call=name, input={}, output=result, landed=[], refused=refused))
+        return result
+
     def _threads_text(self) -> str:
         from .budgets import serialize
         return serialize(self.open_threads())
@@ -125,6 +159,8 @@ class MindServer(FastMCP):
         return serialize(self.open_commitments())
 
     def _open_resource(self, kind):
+        if self.store.integrity_failed:
+            return dict(refused=True, failed_check='integrity_failed')
         from .resources import open_records
         name = f'mind://{kind}s/open'
         refused = []
