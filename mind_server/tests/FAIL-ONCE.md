@@ -495,3 +495,33 @@ Per-instance evidence:
 - `test_t11_links.py::test_link_refusals[change5-self_link]` - proof-links.xml
 - `test_t11_links.py::test_link_refusals[change6-wrong_kind]` - proof-links.xml
 - `test_t11_links.py::test_schema_six_refused` - proof-links.xml
+
+## Brief 72: T13 fail-once proof (2026-12-08)
+
+All 20 new test instances failed on deliberately broken production copies under
+SCRATCH. Each copy disables its own operator family before lock acquisition and
+returns an empty report without doing the operation. WORK was never mutated.
+These are call/assertion failures, with no collection or setup errors. Earlier
+pre-feature runs also observed 4 operator, 5 backup and 5 restore failures.
+The full isolated proofs include the lock refusals and the two later cases.
+
+- `test_t13_operators.py::test_check_clean_tamper_purity` — proof-operators.xml
+- `test_t13_operators.py::test_unsealed_and_open` — proof-operators.xml
+- `test_t13_operators.py::test_gaps_and_status` — proof-operators.xml
+- `test_t13_operators.py::test_locked[check]` — proof-operators.xml
+- `test_t13_operators.py::test_locked[gaps]` — proof-operators.xml
+- `test_t13_operators.py::test_locked[status]` — proof-operators.xml
+- `test_t13_operators.py::test_gaps_figures_and_since` — proof-operators.xml
+- `test_t13_backup.py::test_backup_layout_verify` — proof-backup.xml
+- `test_t13_backup.py::test_backup_overlap[ledgers]` — proof-backup.xml
+- `test_t13_backup.py::test_backup_overlap[install]` — proof-backup.xml
+- `test_t13_backup.py::test_backup_overlap[state]` — proof-backup.xml
+- `test_t13_backup.py::test_backup_damage_and_interruption` — proof-backup.xml
+- `test_t13_backup.py::test_backup_locked[backup]` — proof-backup.xml
+- `test_t13_backup.py::test_backup_locked[verify-backup]` — proof-backup.xml
+- `test_t13_restore.py::test_restore_equivalent` — proof-restore.xml
+- `test_t13_restore.py::test_restore_refusals[nonempty]` — proof-restore.xml
+- `test_t13_restore.py::test_restore_refusals[overlap]` — proof-restore.xml
+- `test_t13_restore.py::test_restore_refusals[damaged]` — proof-restore.xml
+- `test_t13_restore.py::test_restore_refusals[accepted]` — proof-restore.xml
+- `test_t13_restore.py::test_restore_locked` — proof-restore.xml
