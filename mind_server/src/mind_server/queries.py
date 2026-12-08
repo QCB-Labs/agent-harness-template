@@ -2,8 +2,10 @@
 from collections import deque
 from .proposals import all_records, ref_id
 from .store import Refused
+from .wake_budget import budgeted
 
 
+@budgeted("inspect")
 def inspect(store, identifier, depth):
     if depth < 1 or depth > 5:
         raise Refused('bad_depth','Depth must be between 1 and 5.')
@@ -38,6 +40,7 @@ def inspect(store, identifier, depth):
         return dict(record=folded(identifier), back=walk('back'), forward=walk('forward'), depth=depth)
 
 
+@budgeted("recent")
 def recent_observations(store, limit):
     if not 1 <= limit <= 20:
         raise Refused('bad_limit','Limit must be between 1 and 20.')
@@ -46,6 +49,8 @@ def recent_observations(store, limit):
         current = [r for r in records.values() if r['kind']=='observation'
                    and r['author']['wake']==store.config.session.wake]
         current.sort(key=lambda r:r['at'], reverse=True)
-        return [dict(id=r['id'], tool=r['provenance']['channel'], at=r['at'], status=r['status'],
+        entries = [dict(id=r['id'], tool=r['provenance']['channel'], at=r['at'], status=r['status'],
                      preview=r['content']['raw'][:80] if 'raw' in r['content'] else '<blob>')
                 for r in current[:limit]]
+
+        return dict(entries=entries, omitted=max(0, len(current)-limit))

@@ -2,8 +2,10 @@
 from datetime import datetime
 from .server_io import utc_now
 from .state import read_state
+from .wake_budget import budgeted
 
 
+@budgeted("resource")
 def open_records(store, kind):
     with store.lock:
         records, _ = read_state(store)

@@ -14,7 +14,13 @@ def main():
     except (ValueError, OSError) as error:
         parser.error(str(error))
     if args.command == 'status':
-        print(json.dumps({'layers': config.layers.model_dump()}))
+        from .store import Store, Refused
+        from .wake_budget import read_budget
+        try:
+            budget = read_budget(Store(config))
+        except Refused as error:
+            budget = dict(refused=True, failed_check=error.check, reason=error.reason)
+        print(json.dumps({'layers': config.layers.model_dump(), 'budget': budget}))
         return
     from .server import MindServer
     MindServer(config).run(transport='streamable-http')

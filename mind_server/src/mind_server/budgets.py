@@ -3,7 +3,15 @@ import json
 
 
 def serialize(value):
-    return json.dumps(value)
+    text = json.dumps(value)
+    # A digit-width boundary can otherwise alternate between two lengths.
+    # JSON permits trailing whitespace; the measured representation is padded
+    # only for answer envelopes, never for stored records.
+    if isinstance(value, dict) and 'wake_bytes_left' in value:
+        target = value.get('bytes', 0)
+        if type(target) is int:
+            text += ' ' * max(0, target-len(text.encode('utf-8')))
+    return text
 
 
 def size(value):
@@ -19,8 +27,8 @@ def measure(answer, remaining, records_left=None):
         count = size(answer)
         if count == answer['bytes'] and answer['wake_bytes_left'] == remaining-count:
             return answer
-        answer['bytes'] = count
-        answer['wake_bytes_left'] = remaining-count
+        answer['bytes'] = max(answer['bytes'], count)
+        answer['wake_bytes_left'] = remaining-answer['bytes']
     raise RuntimeError('Answer size did not converge')
 
 
@@ -39,26 +47,3 @@ def visible(store, record):
         record['content']['size'] = store.resolve_blob(record['content']['bytes_ref']['path']).stat().st_size
     return record
 
-
-def pack_recall(store, answer):
-    limits = store.config.limits
-    cap = limits.answer_bytes
-    remaining = limits.wake_bytes
-    records_left = limits.recall_per_wake
-    candidates = answer['records']
-    total = len(candidates) + answer['left_out']
-    answer['records'] = []
-    answer['left_out'] = total
-    measure(answer, remaining, records_left)
-    for candidate in candidates:
-        candidate = visible(store, candidate)
-        trial = dict(answer, records=[candidate], left_out=total-1)
-        measure(trial, remaining, records_left-1)
-        if trial['bytes'] > cap and candidate['kind'] == 'observation':
-            candidate = label(candidate)
-        trial = dict(answer, records=answer['records']+[candidate], left_out=answer['left_out']-1)
-        measure(trial, remaining, records_left-len(trial['records']))
-        if trial['bytes'] > cap:
-            break
-        answer = trial
-    return measure(answer, remaining, records_left-len(answer['records']))

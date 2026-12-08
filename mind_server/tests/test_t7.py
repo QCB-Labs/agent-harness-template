@@ -202,4 +202,5 @@ async def test_proposal_contests_transport_and_durability(config,monkeypatch):
         resources=await client.list_resources()
         assert len(resources.resources)==2
         answer=await client.read_resource('mind://threads/open')
-        assert json.loads(answer.contents[0].text)==dict(entries=[],omitted=0)
+        assert json.loads(answer.contents[0].text)['entries']==[]
+        assert json.loads(answer.contents[0].text)['omitted']==0

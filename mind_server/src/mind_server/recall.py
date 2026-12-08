@@ -3,6 +3,7 @@ from datetime import datetime, timedelta
 from .state import read_state, ledger_rows
 from .server_io import utc_now
 from .store import Refused
+from .wake_budget import budgeted
 
 SEARCHABLE = {'observations': ('observation',), 'percepts': ('percept',),
               'episodes': ('episode',), 'beliefs': ('belief', 'impression', 'procedure'),
@@ -31,6 +32,7 @@ def utc(value):
         raise Refused('schema', 'since must be an ISO 8601 UTC time.') from error
 
 
+@budgeted("recall")
 def recall(store, query, ledgers=None, kinds=None, since=None, include_superseded=False, limit=None):
     maximum = store.config.limits.recall_per_call
     limit = maximum if limit is None else limit
@@ -65,5 +67,4 @@ def recall(store, query, ledgers=None, kinds=None, since=None, include_supersede
         answer = dict(space=dict(ledgers=on, off=off, kinds=kinds, since=since, until=utc_now(),
                                scanned=len(candidates), matched=len(matched)),
                     records=matched[:limit], left_out=max(0, len(matched)-limit))
-        from .budgets import pack_recall
-        return pack_recall(store, answer)
+        return answer

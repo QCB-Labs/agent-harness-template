@@ -32,8 +32,8 @@ class MindServer(FastMCP):
         self.tool()(self.resolve)
         self.tool()(self.thread_close)
         self.tool()(self.commitment_close)
-        self.resource('mind://threads/open')(self.open_threads)
-        self.resource('mind://commitments/open')(self.open_commitments)
+        self.resource('mind://threads/open')(self._threads_text)
+        self.resource('mind://commitments/open')(self._commitments_text)
         self._mcp_server.call_tool(validate_input=False)(self._transport_call)
 
     async def list_tools(self):
@@ -58,7 +58,8 @@ class MindServer(FastMCP):
 
     async def _transport_call(self, name, arguments):
         result = await self.call_tool(name, arguments)
-        return CallToolResult(content=[TextContent(type='text', text=json.dumps(result))],
+        from .budgets import serialize
+        return CallToolResult(content=[TextContent(type='text', text=serialize(result))],
                               structuredContent=result if isinstance(result, dict) else None)
 
     def observe(self, raw: str | None = None, bytes_ref: BytesRef | None = None,
@@ -78,7 +79,7 @@ class MindServer(FastMCP):
         from .recall import recall
         return recall(self.store, query, ledgers, kinds, since, include_superseded, limit)
 
-    def recent_observations(self, limit: int = 20) -> list:
+    def recent_observations(self, limit: int = 20) -> dict:
         return recent_observations(self.store, limit)
 
     def whoami(self) -> dict:
@@ -99,11 +100,31 @@ class MindServer(FastMCP):
 
     def open_threads(self) -> dict:
         from .resources import open_records
-        return open_records(self.store, 'thread')
+        return self._open_resource('thread')
 
     def open_commitments(self) -> dict:
         from .resources import open_records
-        return open_records(self.store, 'commitment')
+        return self._open_resource('commitment')
+
+    def _threads_text(self) -> str:
+        from .budgets import serialize
+        return serialize(self.open_threads())
+
+    def _commitments_text(self) -> str:
+        from .budgets import serialize
+        return serialize(self.open_commitments())
+
+    def _open_resource(self, kind):
+        from .resources import open_records
+        name = f'mind://{kind}s/open'
+        refused = []
+        try:
+            result = open_records(self.store, kind)
+        except Refused as error:
+            result, identifier = self.store.refusal(name, error)
+            refused.append(identifier)
+        self.store.audit(dict(at=utc_now(), call=name, input={}, output=result, landed=[], refused=refused))
+        return result
 
     async def call_tool(self, name, arguments):
         tools = {tool.name: tool for tool in await self.list_tools()}
