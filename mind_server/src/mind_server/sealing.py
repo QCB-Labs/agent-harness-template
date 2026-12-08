@@ -72,11 +72,16 @@ def seal(store, keep, learned, not_owed, checked=None, emergency=False, landed=N
         kept = []
         from .proposals import propose, all_records
         for index, item in enumerate(keep):
+            before = set(all_records(store)[0])
             try:
                 if not isinstance(item, dict) or set(item) != {'kind', 'record'} or item['kind'] not in ('thread', 'episode'):
                     raise Refused('schema', 'Each keep item needs kind thread or episode and record.')
                 result = propose(store, item['kind'], item['record'])
             except Refused as error:
+                current = all_records(store)[0]
+                partial = [r for identifier, r in current.items() if identifier not in before]
+                partial.sort(key=lambda r: r['kind'] == 'link')
+                landed.extend(r['id'] for r in partial)
                 raise Refused('keep_refused', f'keep[{index}]: {error.check}: {error.reason}') from error
             kept.append(result['id'])
             landed.append(result['id'])

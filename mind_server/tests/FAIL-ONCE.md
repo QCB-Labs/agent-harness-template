@@ -218,3 +218,97 @@ mind_server.tests.test_t6_tokens::test_folding_damage[True-links]
 mind_server.tests.test_t6_tokens::test_l3_off_and_io_failure
 mind_server.tests.test_t6_tokens::test_token_write_failure
 ```
+
+## Brief 69: T8 fail-once proof (2026-12-08)
+
+All 45 new test instances failed before being trusted. 29 deliberate production regression groups cover the initial 42 instances (44 failed executions). Three later edge regressions failed on their original production behavior before being fixed. Relevant canary and required-ledger mutation groups were repeated after those fixes (6 further failed executions). Total: 53 failed executions, 45 unique new instances, no setup errors. Original production bytes were restored after each mutation. No subprocess inherits stdin.
+
+Evidence is under SCRATCH (scratch-brief69): mutate69.py, mutate69.log, mutate69-recheck.log, mutations69.json, mutation-*.log/.xml, red-edges.log/.xml, red-keep.log/.xml. The scratch inventory check matches the complete collected T8 test set to the failing XML cases.
+
+Groups:
+
+```text
+os-lock: 2 failed
+schema-four: 1 failed
+parse-mode: 1 failed
+pin-hash: 1 failed
+first-file: 1 failed
+foundation-findings: 7 failed
+operator-lock: 2 failed
+seal-drain: 1 failed
+keep-refusal: 1 failed
+none-checked: 1 failed
+checkpoint-lock: 1 failed
+keep-link-audit: 1 failed
+internal-layer: 1 failed
+prefix: 1 failed
+growth: 1 failed
+chain: 1 failed
+canaries: 1 failed
+missing-ledger: 2 failed
+short-ledger: 1 failed
+dangling-recovery: 2 failed
+manifest-resource: 1 failed
+unsealed-recovery: 1 failed
+accept-disabled: 1 failed
+accept-bytes: 1 failed
+cached-check: 1 failed
+finding-order: 1 failed
+required-ledgers: 5 failed
+manifest-shape: 2 failed
+accepted-baseline: 1 failed
+red-edges: 2 failed
+red-keep: 1 failed
+recheck canaries: 1 failed
+recheck required-ledgers: 5 failed
+```
+
+Every new instance:
+
+```text
+mind_server/tests/test_t8_edges.py::test_acceptance_binds_canary_registry_bytes
+mind_server/tests/test_t8_edges.py::test_keep_refusal_after_record_is_audited
+mind_server/tests/test_t8_edges.py::test_missing_observation_anchor_with_records_fails_closed
+mind_server/tests/test_t8_foundation.py::test_first_pin_and_resource
+mind_server/tests/test_t8_foundation.py::test_foundation_findings[changed]
+mind_server/tests/test_t8_foundation.py::test_foundation_findings[missing]
+mind_server/tests/test_t8_foundation.py::test_foundation_findings[path]
+mind_server/tests/test_t8_foundation.py::test_foundation_findings[pin_bad]
+mind_server/tests/test_t8_foundation.py::test_foundation_findings[pin_missing]
+mind_server/tests/test_t8_foundation.py::test_foundation_findings[unreadable]
+mind_server/tests/test_t8_foundation.py::test_foundation_findings[utf8]
+mind_server/tests/test_t8_foundation.py::test_missing_first_foundation
+mind_server/tests/test_t8_foundation.py::test_pin_operator_lock
+mind_server/tests/test_t8_seal.py::test_integrity_not_layer_gated
+mind_server/tests/test_t8_seal.py::test_keep_episode_links_in_audit
+mind_server/tests/test_t8_seal.py::test_none_second_seal_and_chain
+mind_server/tests/test_t8_seal.py::test_partial_keep_refusal
+mind_server/tests/test_t8_seal.py::test_seal_order_offsets_and_audit
+mind_server/tests/test_t8_seal.py::test_waiting_write_belongs_to_next_checkpoint
+mind_server/tests/test_t8_wake.py::test_accept_command_locks_and_preserves_ledgers
+mind_server/tests/test_t8_wake.py::test_accepted_chain_new_baseline
+mind_server/tests/test_t8_wake.py::test_exact_operator_acceptance[False]
+mind_server/tests/test_t8_wake.py::test_exact_operator_acceptance[True]
+mind_server/tests/test_t8_wake.py::test_findings_order_and_cached_check
+mind_server/tests/test_t8_wake.py::test_invalid_manifest_shape_preserved[shape0]
+mind_server/tests/test_t8_wake.py::test_invalid_manifest_shape_preserved[shape1]
+mind_server/tests/test_t8_wake.py::test_missing_nonrequired_ledger_is_not_recreated
+mind_server/tests/test_t8_wake.py::test_recover_between_manifest_and_seal[False]
+mind_server/tests/test_t8_wake.py::test_recover_between_manifest_and_seal[True]
+mind_server/tests/test_t8_wake.py::test_required_write_ledger_fail_closed[audit]
+mind_server/tests/test_t8_wake.py::test_required_write_ledger_fail_closed[canary_changed]
+mind_server/tests/test_t8_wake.py::test_required_write_ledger_fail_closed[canary_missing]
+mind_server/tests/test_t8_wake.py::test_required_write_ledger_fail_closed[manifests]
+mind_server/tests/test_t8_wake.py::test_required_write_ledger_fail_closed[observations]
+mind_server/tests/test_t8_wake.py::test_unsealed_wake_recovery_and_manifest_resource
+mind_server/tests/test_t8_wake.py::test_wake_byte_checks[append]
+mind_server/tests/test_t8_wake.py::test_wake_byte_checks[canaries]
+mind_server/tests/test_t8_wake.py::test_wake_byte_checks[chain]
+mind_server/tests/test_t8_wake.py::test_wake_byte_checks[missing]
+mind_server/tests/test_t8_wake.py::test_wake_byte_checks[prefix]
+mind_server/tests/test_t8_wake.py::test_wake_byte_checks[short]
+mind_server/tests/test_t8_writer.py::test_dead_process_releases_lock
+mind_server/tests/test_t8_writer.py::test_parse_failure_preserves_evidence
+mind_server/tests/test_t8_writer.py::test_shared_ledger_lock
+mind_server/tests/test_t8_writer.py::test_version_four_refused
+```

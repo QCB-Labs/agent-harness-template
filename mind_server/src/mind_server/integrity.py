@@ -77,11 +77,13 @@ def check_bytes(store):
             except OSError:
                 findings.append(dict(kind='ledger_missing', ledger=name))
         try:
-            actual = json.loads((Path(store.config.paths.install) / 'canaries.json').read_bytes())
+            registry_bytes = (Path(store.config.paths.install) / 'canaries.json').read_bytes()
+            actual = json.loads(registry_bytes)
         except (OSError, ValueError):
             actual = None
+            registry_bytes = None
         if actual != latest['canaries']:
-            findings.append(dict(kind='canaries'))
+            findings.append(dict(kind='canaries', sha256=digest(registry_bytes) if registry_bytes is not None else None))
         # An accepted checkpoint anchors the exact old manifest prefix. Historical
         # chain damage stays visible as accepted; further changes invalidate it.
         name = latest.get('accepted')
@@ -102,7 +104,8 @@ def check_bytes(store):
 def required_findings(store):
     """A required write destination cannot be rebuilt over lost evidence."""
     from .canaries import registry, verify
-    installed = (Path(store.config.paths.install) / 'installed.json').exists()
+    install = Path(store.config.paths.install)
+    installed = any((install / name).exists() for name in ('installed.json', 'foundation.json', 'canaries.json'))
     findings = []
     if getattr(store, 'bad_manifest', False):
         findings.append(dict(kind='required_ledger_invalid', ledger='manifests'))
@@ -111,12 +114,17 @@ def required_findings(store):
         if installed and not path.exists():
             findings.append(dict(kind='required_ledger_missing', ledger=name))
         elif name == 'observations' and path.exists():
+            bootstrap = False
             try:
+                lines = path.read_bytes().splitlines(keepends=True)
+                bootstrap = (not store.manifests and len(lines) == 2 and
+                             json.loads(lines[1]).get('kind') == 'canary')
                 anchors = registry(store)
-                if name in anchors:
+                if name in anchors or not bootstrap:
                     verify(store, path)
             except FileNotFoundError:
-                pass  # T6 permits interrupted header-plus-canary registration.
-            except (OSError, ValueError, KeyError):
+                if not bootstrap:
+                    findings.append(dict(kind='required_canary_failed', ledger=name))
+            except (OSError, ValueError, KeyError, AttributeError):
                 findings.append(dict(kind='required_canary_failed', ledger=name))
     return findings
