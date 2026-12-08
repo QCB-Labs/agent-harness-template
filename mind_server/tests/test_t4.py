@@ -173,3 +173,25 @@ async def test_inspect_refusals(config,args,check):
     server=MindServer(config)
     assert (await server.call_tool('inspect',args))['failed_check']==check
     assert len(rows(server,'refusals'))==1
+
+
+@pytest.mark.asyncio
+async def test_recent_wake_order_preview_and_limit(config):
+    server=MindServer(config)
+    old=capture(server)['id']
+    config.session.wake+=1
+    ids=[]
+    for i in range(22):
+        ids.append(capture(server,raw=str(i)*100)['id'])
+    result=await server.call_tool('recent_observations',{})
+    assert len(result)==20 and [r['id'] for r in result]==list(reversed(ids[-20:]))
+    assert old not in [r['id'] for r in result]
+    assert result[0]['preview']==('21'*100)[:80]
+    assert set(result[0])=={'id','tool','at','status','preview'}
+    assert result[0]['tool']=='tool:fixture.read' and result[0]['status']=='delivered'
+    assert (await server.call_tool('recent_observations',{'limit':1}))==result[:1]
+    assert (await server.call_tool('recent_observations',{'limit':21}))['failed_check']=='bad_limit'
+    config.limits.max_inline_bytes=1
+    blob=(await server.call_tool('observe',{'raw':'large'}))['id']
+    newest=(await server.call_tool('recent_observations',{'limit':1}))[0]
+    assert newest['id']==blob and newest['preview']=='<blob>' and newest['tool']=='model_report'

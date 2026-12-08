@@ -36,3 +36,16 @@ def inspect(store, identifier, depth):
                     queue.append((key,hops+1))
             return answer
         return dict(record=folded(identifier), back=walk('back'), forward=walk('forward'), depth=depth)
+
+
+def recent_observations(store, limit):
+    if not 1 <= limit <= 20:
+        raise Refused('bad_limit','Limit must be between 1 and 20.')
+    with store.lock:
+        records, _ = all_records(store)
+        current = [r for r in records.values() if r['kind']=='observation'
+                   and r['author']['wake']==store.config.session.wake]
+        current.sort(key=lambda r:r['at'], reverse=True)
+        return [dict(id=r['id'], tool=r['provenance']['channel'], at=r['at'], status=r['status'],
+                     preview=r['content']['raw'][:80] if 'raw' in r['content'] else '<blob>')
+                for r in current[:limit]]
