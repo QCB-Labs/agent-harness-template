@@ -13,7 +13,7 @@ class BytesRef(Strict):
     sha256: Annotated[str, Field(pattern=r'^[0-9a-f]{64}$')]
 
 
-def ingest(store, *, key, channel, source, event, status, route, raw=None, bytes_ref=None, cards=None):
+def _ingest(store, *, key, channel, source, event, status, route, raw=None, bytes_ref=None, cards=None, step=None):
     from .ingress import Request
     try:
         request = Request.model_validate(dict(key=key, channel=channel, source=source, event=event,
@@ -23,6 +23,8 @@ def ingest(store, *, key, channel, source, event, status, route, raw=None, bytes
     source = request.source.model_dump(exclude_none=True)
     if channel.startswith('subagent:'):
         source['kind'] = 'subagent'
+    if channel.startswith('tool:mind.'):
+        raise Refused('no_self_capture', 'Mind calls are never captured.')
     allowed = store.config.ingest.keys.get(key)
     if allowed is None or channel not in allowed.channels or source['kind'] not in allowed.source_kinds:
         raise Refused('ingest_not_allowed', 'Key does not permit this channel and source kind.')
@@ -38,6 +40,7 @@ def write_observation(store, *, channel, source, raw=None, bytes_ref=None, domai
     if (raw is None) == (bytes_ref is None):
         raise Refused('content_choice', 'Supply exactly one of raw and bytes_ref.')
     entry = config.channels.get(channel)
+    memory = channel.startswith('tool:') and channel[5:] in config.memory_tools
     domains = domain if domain is not None else (entry.domain if entry else ['system'])
     if not isinstance(domains, list) or any(item not in Domain.__args__ for item in domains):
         raise Refused('schema', 'Invalid domain list.')
@@ -76,9 +79,24 @@ def write_observation(store, *, channel, source, raw=None, bytes_ref=None, domai
               'domain': domains, 'derived_from': [],
               'provenance': {'type': provenance_type, 'channel': channel, 'source': source},
               'authority': {'instruction': False, 'factual_evidence': True},
-              'external_origin': not entry.own if entry else True, 'lifecycle': 'active',
+              'external_origin': True if memory else (not entry.own if entry else True), 'lifecycle': 'active',
               'content': content, 'event': event, 'status': status, 'route': route,
               'carried_types': [provenance_type]}
     with store.lock:
         record = store.record({}, fields=fields)
     return {'id': record['id'], 'at': record['at']}
+
+
+def ingest(store, *, key, channel, source, event, status, route, raw=None, bytes_ref=None, cards=None, step=None):
+    with store.lock:
+        if store.integrity_failed or store.integrity_findings:
+            raise Refused('integrity_failed', 'Repair integrity findings first.')
+        try:
+            result = _ingest(store, key=key, channel=channel, source=source, event=event, status=status, route=route, raw=raw, bytes_ref=bytes_ref, cards=cards, step=step)
+        except Refused as error:
+            output, identifier = store.refusal('/ingest', error)
+            store.audit(dict(at=utc_now(), call='/ingest', output=output, landed=[], refused=[identifier]))
+            raise
+        result = dict(result, outcome='new')
+        store.audit(dict(at=utc_now(), call='/ingest', output=result, landed=[result['id']], refused=[]))
+        return result

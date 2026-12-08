@@ -60,6 +60,7 @@ class Channel(Strict):
 
 
 class IngestKey(Strict):
+    can: list[str] = Field(default_factory=list)
     channels: list[str]
     source_kinds: list[Literal['self', 'operator', 'resident', 'site', 'subagent', 'unknown', 'system']]
 
@@ -72,7 +73,16 @@ class Foundation(Strict):
     path: str
 
 
+class Capture(Strict):
+    sweeper: Literal["none", "fixture"] = "none"
+    transcripts: str = "."
+    ignore_tools: list[str] = Field(default_factory=list)
+    source_kinds: dict[str, str] = Field(default_factory=dict)
+
+
 class Config(Strict):
+    memory_tools: list[str] = Field(default_factory=list)
+    capture: Capture = Field(default_factory=Capture)
     foundation: Foundation
     agent: str
     session: Session
@@ -87,7 +97,7 @@ class Config(Strict):
     def safe_names_and_channels(self):
         if not re.fullmatch(r'[A-Za-z0-9_-]+', self.agent):
             raise ValueError('agent must be a single safe directory name')
-        for name in ('model_report', 'memory'):
+        for name in ('model_report', 'memory', *('tool:' + t for t in self.memory_tools)):
             if name in self.channels and self.channels[name].own:
                 raise ValueError(f'{name} must set own: false; its observations are external')
         return self
@@ -99,4 +109,5 @@ def load_config(path):
     for name, value in config.paths.model_dump().items():
         setattr(config.paths, name, str((path.parent / value).resolve()))
     config.foundation.path = str((path.parent / config.foundation.path).resolve())
+    config.capture.transcripts = str((path.parent / config.capture.transcripts).resolve())
     return config

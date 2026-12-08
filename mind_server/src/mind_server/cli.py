@@ -7,12 +7,22 @@ from .config import load_config
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--config', required=True)
-    parser.add_argument('command', nargs='?', choices=['status', 'pin-foundation', 'accept-findings'])
+    parser.add_argument('command', nargs='?', choices=['status', 'pin-foundation', 'accept-findings', 'add-ingest-key'])
+    parser.add_argument('name', nargs='?')
     args = parser.parse_args()
     try:
         config = load_config(args.config)
     except (ValueError, OSError) as error:
         parser.error(str(error))
+    if args.command == 'add-ingest-key':
+        from pathlib import Path
+        from .writer import WriterLock
+        from .capture_http import add_key
+        if not args.name:
+            parser.error('add-ingest-key requires a name')
+        with WriterLock(Path(config.paths.ledgers) / config.agent):
+            print(add_key(config, args.name))
+        return
     if args.command in ('pin-foundation', 'accept-findings'):
         from pathlib import Path
         from .writer import WriterLock

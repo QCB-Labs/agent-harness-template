@@ -39,7 +39,7 @@ def test_version_four_refused(config):
     store = Store(config)
     path = store.root / 'observations.jsonl'
     store.close()
-    path.write_bytes(path.read_bytes().replace(b'"schema_version":5', b'"schema_version":4'))
+    path.write_bytes(path.read_bytes().replace(b'"schema_version":6', b'"schema_version":4'))
     with pytest.raises(ValueError, match='schema_version'):
         Store(config)
 

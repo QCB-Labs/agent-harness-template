@@ -1,0 +1,102 @@
+"""Authenticated capture routes, separate from the model's MCP surface."""
+import hashlib
+import json
+import secrets
+from pathlib import Path
+from pydantic import Field
+from .config import Strict
+from .integrity import atomic
+from .store import Refused
+from .server_io import utc_now
+
+class Wake(Strict):
+    wake: int = Field(ge=0)
+    conversation: str
+    client: str
+    transcript: str
+
+def mapping(store):
+    path = Path(store.config.paths.state) / 'wakes.json'
+    return json.loads(path.read_bytes()) if path.exists() else {}
+
+def add_key(config, name):
+    if name not in config.ingest.keys:
+        raise ValueError('Configure ingest.keys permissions before creating a key.')
+    path = Path(config.paths.install) / 'ingest-keys.json'
+    keys = json.loads(path.read_bytes()) if path.exists() else {}
+    key = secrets.token_hex(32)
+    keys[name] = hashlib.sha256(key.encode()).hexdigest()
+    atomic(path, keys)
+    return key
+
+def authenticate(store, authorization):
+    if not authorization or not authorization.startswith('Bearer '):
+        return None
+    digest = hashlib.sha256(authorization[7:].encode()).hexdigest()
+    path = Path(store.config.paths.install) / 'ingest-keys.json'
+    try:
+        keys = json.loads(path.read_bytes())
+    except (OSError, ValueError):
+        return None
+    return next((name for name, expected in keys.items()
+                 if secrets.compare_digest(digest, expected) and name in store.config.ingest.keys), None)
+
+def register(store, key, body):
+    try:
+        wake = Wake.model_validate(body)
+    except ValueError as error:
+        raise Refused('schema', str(error)) from error
+    if 'wake' not in store.config.ingest.keys[key].can:
+        raise Refused('ingest_not_allowed', 'Key does not permit wake registration.')
+    rows = mapping(store)
+    row = wake.model_dump()
+    if wake.conversation in rows and rows[wake.conversation] != row:
+        raise Refused('schema', 'A conversation cannot be reassigned.')
+    rows[wake.conversation] = row
+    atomic(Path(store.config.paths.state) / 'wakes.json', rows)
+    return {'wake': wake.wake, 'conversation': wake.conversation}
+
+def install(server):
+    from starlette.responses import JSONResponse
+    for path in ('/ingest', '/wake'):
+        def endpoint_for(path):
+            async def endpoint(request):
+                store = server.store
+                with store.lock:
+                    if store.integrity_failed or store.integrity_findings:
+                        return JSONResponse({'refused': True, 'failed_check': 'integrity_failed'}, status_code=503)
+                    key = authenticate(store, request.headers.get('authorization'))
+                    if key is None:
+                        store.audit(dict(at=utc_now(), call=path, output={'failed_check': 'unauthenticated'}, landed=[], refused=[]))
+                        return JSONResponse({'failed_check': 'unauthenticated'}, status_code=401)
+                    try:
+                        body = await request.json()
+                        if not isinstance(body, dict) or 'key' in body:
+                            raise Refused('schema', 'Expected an object without key.')
+                    except (ValueError, Refused) as error:
+                        failure = error if isinstance(error, Refused) else Refused('schema', 'Invalid JSON.')
+                        result, identifier = store.refusal(path, failure)
+                        store.audit(dict(at=utc_now(), call=path, output=result, landed=[], refused=[identifier]))
+                        return JSONResponse(result, status_code=400)
+                    if path == '/ingest':
+                        from .observations import ingest
+                        try:
+                            result = ingest(store, key=key, **body)
+                        except TypeError:
+                            failure = Refused('schema', 'Unexpected or missing fields.')
+                            result, identifier = store.refusal(path, failure)
+                            store.audit(dict(at=utc_now(), call=path, output=result, landed=[], refused=[identifier]))
+                            return JSONResponse(result, status_code=400)
+                        except Refused as error:
+                            return JSONResponse({'refused': True, 'failed_check': error.check}, status_code=403 if error.check in ('ingest_not_allowed', 'no_self_capture') else 400)
+                        return JSONResponse(result)
+                    try:
+                        result = register(store, key, body)
+                    except Refused as error:
+                        result, identifier = store.refusal(path, error)
+                        store.audit(dict(at=utc_now(), call=path, output=result, landed=[], refused=[identifier]))
+                        return JSONResponse(result, status_code=403 if error.check == 'ingest_not_allowed' else 400)
+                    store.audit(dict(at=utc_now(), call=path, output=result, landed=[], refused=[]))
+                    return JSONResponse(result)
+            return endpoint
+        server.custom_route(path, methods=['POST'])(endpoint_for(path))

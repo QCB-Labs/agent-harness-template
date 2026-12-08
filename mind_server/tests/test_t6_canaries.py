@@ -85,7 +85,7 @@ def test_version_three(config):
     config.layers.L3 = True
     store = Store(config)
     path = store.root / 'observations.jsonl'
-    path.write_bytes(path.read_bytes().replace(b'"schema_version":5', b'"schema_version":3'))
+    path.write_bytes(path.read_bytes().replace(b'"schema_version":6', b'"schema_version":3'))
     store.close()
     with pytest.raises(ValueError, match='schema_version'):
         Store(config)

@@ -27,6 +27,8 @@ class MindServer(FastMCP):
             self.store.audit({'at': utc_now(), 'startup': config.layers.model_dump()})
         from .wake import snapshot
         self.store.post_startup_snapshot = snapshot(self.store)
+        from .capture_http import install
+        install(self)
         self.tool()(self.seal)
         self.tool()(self.whoami)
         self.tool()(self.observe)
