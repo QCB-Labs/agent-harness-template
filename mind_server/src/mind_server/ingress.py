@@ -5,7 +5,7 @@ from .config import Strict
 
 
 class Source(Strict):
-    kind: Literal['self', 'operator', 'resident', 'site', 'subagent', 'unknown']
+    kind: Literal['self', 'operator', 'resident', 'site', 'subagent', 'unknown', 'system']
     id: str | None = None
 
 

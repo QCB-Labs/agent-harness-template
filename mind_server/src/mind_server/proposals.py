@@ -12,7 +12,7 @@ KINDS = {'percept': ('percepts','per_','reading'), 'episode': ('episodes','epi_'
          'procedure': ('beliefs','pro_','statement'), 'ruling': ('rulings','rul_','decision')}
 KINDS.update(thread=('threads','thr_','question'), commitment=('commitments','com_','what'))
 TYPES = ['testimony','system_state','inference','generalisation','self_report','interpretation','direct_observation']
-SOURCE = {'type':'object', 'properties': {'kind': {'enum':['self','operator','resident','site','subagent','unknown']},
+SOURCE = {'type':'object', 'properties': {'kind': {'enum':['self','operator','resident','site','subagent','unknown','system']},
                                        'id': {'type':'string'}}, 'required':['kind'], 'additionalProperties':False}
 REFERENCE = {'oneOf':[{'type':'string'}, {'type':'object', 'properties':{'id':{'type':'string'},'card':{'type':'string'}},
                                         'required':['id','card'],'additionalProperties':False}]}

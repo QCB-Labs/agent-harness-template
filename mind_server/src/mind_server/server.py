@@ -25,6 +25,7 @@ class MindServer(FastMCP):
         super().__init__('mind-server', host=config.bind.host, port=config.bind.port)
         if not self.store.integrity_failed:
             self.store.audit({'at': utc_now(), 'startup': config.layers.model_dump()})
+        self.tool()(self.seal)
         self.tool()(self.whoami)
         self.tool()(self.observe)
         self.tool()(self.propose)
@@ -65,6 +66,11 @@ class MindServer(FastMCP):
         from .budgets import serialize
         return CallToolResult(content=[TextContent(type='text', text=serialize(result))],
                               structuredContent=result if isinstance(result, dict) else None)
+
+    def seal(self, keep: list[dict], learned: str, not_owed: str,
+             checked: str | None = None, emergency: bool = False) -> dict:
+        from .sealing import seal
+        return seal(self.store, keep, learned, not_owed, checked, emergency)
 
     def observe(self, raw: str | None = None, bytes_ref: BytesRef | None = None,
                 domain: list[Domain] | None = None) -> dict:
@@ -188,7 +194,11 @@ class MindServer(FastMCP):
                 raise Refused('layer_disabled', 'L2 writes are disabled.')
             schema = dict(tools[name].inputSchema, additionalProperties=False)
             validate(arguments, schema)
-            result = getattr(self, name)(**arguments)
+            if name == 'seal':
+                from .sealing import seal
+                result = seal(self.store, **arguments, landed=landed)
+            else:
+                result = getattr(self, name)(**arguments)
             if name == 'recall' and 'null_token' in result:
                 landed.append(self.store.issued_tokens[result['null_token']]['id'])
             if name in ['observe', 'propose', 'resolve', 'thread_close', 'commitment_close']:

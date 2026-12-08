@@ -61,7 +61,7 @@ class Channel(Strict):
 
 class IngestKey(Strict):
     channels: list[str]
-    source_kinds: list[Literal['self', 'operator', 'resident', 'site', 'subagent', 'unknown']]
+    source_kinds: list[Literal['self', 'operator', 'resident', 'site', 'subagent', 'unknown', 'system']]
 
 
 class Ingest(Strict):
