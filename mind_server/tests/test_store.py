@@ -100,4 +100,3 @@ async def test_one_audit_per_call_and_private(config):
     assert all('startup' not in json.dumps(answer) for answer in answers)
     assert {tool.name for tool in await server.list_tools()} == {'whoami', 'observe', 'propose', 'inspect', 'recent_observations', 'resolve', 'thread_close', 'commitment_close'}
     assert {str(r.uri) for r in await server.list_resources()} == {'mind://threads/open', 'mind://commitments/open'}
-
