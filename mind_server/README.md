@@ -86,3 +86,7 @@ wake, inspect may return `record: null` and count the root in `left_out`.
 Tool and resource text share the same JSON serializer. It permits trailing JSON
 whitespace at digit-width boundaries so self-inclusive byte counts converge.
 No null tokens, canaries, absence claims, association or harness wiring are added.
+
+T5 validation (2026-12-08): package 104 passed on Python 3.14 and 3.12
+(baseline 91 each); template 1928 passed, 1 skipped, 5 xfailed on Python 3.14.
+All 13 new test instances have targeted fail-once evidence in tests/FAIL-ONCE.md.
