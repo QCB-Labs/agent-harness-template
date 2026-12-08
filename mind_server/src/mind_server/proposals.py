@@ -32,8 +32,9 @@ def propose(store, kind, record):
         raise Refused('schema', 'Unsupported kind.')
     if any(k.startswith('claimed_') for k in record):
         raise Refused('reserved_field', 'claimed_ fields are reserved for the server.')
-    if record.get('claim_type') == 'absence':
-        raise Refused('not_built', 'Absence, contest and supersession are not built.')
+    is_absence = record.get('claim_type') == 'absence'
+    if is_absence and not store.config.layers.L3:
+        raise Refused('layer_disabled', 'Absence claims are disabled.')
     ledger, prefix, body = KINDS[kind]
     provenance = {'type':'object','properties': {'source': SOURCE, 'channel': {}},
                   'required':['source'], 'additionalProperties':False}
@@ -41,13 +42,17 @@ def propose(store, kind, record):
         provenance['properties']['type'] = {'enum':TYPES}
         provenance['required'].append('type')
     record = dict(record)
-    if kind == 'thread':
+    if kind == 'thread' or is_absence:
         record.setdefault('derived_from', [])
     content_keys = ({'thread':['question','closes_when','default_if_untouched'], 'commitment':['to','what','by','evidence_of_done']}.get(kind) or ([body, 'reason'] if kind == 'ruling' else [body]))
     properties = {'domain':{'type':'array','items':{'enum':list(Domain.__args__)}},
                   'derived_from':{'type':'array','items':REFERENCE}, 'provenance':provenance,
                   'content':{'type':'object', 'properties':{k:{'type':'string'} for k in content_keys},
-                             'required':([] if kind == 'thread' else content_keys), 'additionalProperties':False}, 'claim_type':{'const':'positive'}}
+                             'required':([] if kind == 'thread' else content_keys), 'additionalProperties':False}, 'claim_type':{'enum':['positive', 'absence']}, 'null_token':{'type':'string'}}
+    if is_absence:
+        if kind != 'belief':
+            raise Refused('schema', 'Only beliefs may claim absence.')
+        properties['content']['properties'].update(space={}, searched={})
     properties.update({k:{} for k in SERVER_FIELDS})
     properties.update({k:{'type':'string'} for k in ('contests','supersedes')})
     try:
@@ -90,6 +95,9 @@ def propose(store, kind, record):
                     raise Refused(check,'Target must be live cognition.')
         if kind == 'commitment' and not any(records.get(ref_id(r),{}).get('kind') == 'episode' for r in record['derived_from']):
             raise Refused('no_promise','Cite an episode recording the promise.')
+        if is_absence:
+            from .tokens import absence
+            absence(store, record)
         ancestors, pending = {}, list(record['derived_from'])
         for ref in record['derived_from']:
             identifier = ref_id(ref)
@@ -110,16 +118,16 @@ def propose(store, kind, record):
             pending.extend(records[identifier].get('derived_from', []))
         direct = [records[ref_id(r)]['kind'] for r in record['derived_from']]
         allowed = {'percept':['observation'], 'episode':['percept'],
-                   'belief':['episode','belief','percept'], 'impression':['episode','belief','percept'],
+                   'belief':['episode','belief','percept'] + (['token'] if is_absence else []), 'impression':['episode','belief','percept'],
                    'procedure':['episode','belief','percept'], 'ruling':[], 'thread':[], 'commitment':[]}[kind]
-        roots = [r for r in ancestors.values() if r['kind'] == 'observation']
+        roots = [r for r in ancestors.values() if r['kind'] in ('observation', 'token')]
         if (kind == 'ruling' and direct) or (kind not in ('ruling','thread','commitment') and (not direct or not any(k in allowed for k in direct) or not roots)):
             raise Refused('no_chain','Required evidence chain is missing.')
         fields = {k:v for k,v in record.items() if k not in SERVER_FIELDS}
         fields.update(kind=kind, at=utc_now(), author=store.config.session.model_dump(), provenance=prov,
                       authority=dict(instruction=False,factual_evidence=kind not in ('ruling','thread','commitment')),
                       external_origin=any(r.get('external_origin',False) for r in ancestors.values()),
-                      carried_types=sorted({r['provenance']['type'] for r in roots}), lifecycle='active',
+                      carried_types=sorted({r['provenance']['type'] for r in roots if r['kind'] == 'observation'}), lifecycle='active',
                       claim_type=record.get('claim_type','positive'))
         if 'provenance_channel' in claims:
             fields['claimed_provenance_channel'] = claims.pop('provenance_channel')

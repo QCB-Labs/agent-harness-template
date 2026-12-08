@@ -1,6 +1,7 @@
 """Wake-scoped, server-issued absence evidence."""
 import hashlib
 import json
+from copy import deepcopy
 from .server_io import utc_now
 from .store import Refused
 
@@ -17,7 +18,7 @@ def mint(store, answer, query):
     except (OSError, ValueError):
         answer.update(degraded=True, failed=['tokens'])
         return
-    store.issued_tokens[token] = record
+    store.issued_tokens[token] = deepcopy(record)
     answer['null_token'] = token
 
 
@@ -30,12 +31,13 @@ def absence(store, record):
     space = record['content'].get('space')
     original = token['space']
     from .recall import SEARCHABLE, utc
+    allowed_kinds = {k for values in SEARCHABLE.values() for k in values}
     try:
         valid = (isinstance(space, dict) and set(space) == set(original)
                  and isinstance(space['ledgers'], list) and bool(space['ledgers'])
                  and set(space['ledgers']) <= set(original['ledgers']) & set(SEARCHABLE)
                  and (space['kinds'] is None and original['kinds'] is None
-                      or isinstance(space['kinds'], list) and
+                      or isinstance(space['kinds'], list) and set(space['kinds']) <= allowed_kinds and
                       (original['kinds'] is None or set(space['kinds']) <= set(original['kinds'])))
                  and (space['since'] is None and original['since'] is None
                       or space['since'] is not None and utc(space['since']) is not None
@@ -49,7 +51,7 @@ def absence(store, record):
     content = dict(record['content'])
     if 'searched' in content:
         content['claimed_searched'] = content.pop('searched')
-    content['searched'] = dict(query=token['query'], space=token['space'])
+    content['searched'] = deepcopy(dict(query=token['query'], space=token['space']))
     record['content'] = content
     record['derived_from'] = list(record['derived_from'])
     if token['id'] not in record['derived_from']:
