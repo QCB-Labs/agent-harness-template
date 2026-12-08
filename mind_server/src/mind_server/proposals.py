@@ -123,7 +123,7 @@ def propose(store, kind, record):
                       claim_type=record.get('claim_type','positive'))
         if 'provenance_channel' in claims:
             fields['claimed_provenance_channel'] = claims.pop('provenance_channel')
-        landed = store.record(claims, fields=fields, ledger=ledger, prefix=prefix)
+        landed = store.record(claims, fields=fields, ledger=ledger, prefix=prefix, max_bytes=store.config.limits.max_inline_bytes)
         for index, ref in enumerate(record['derived_from']):
             from .state import derived_link
             link = derived_link(landed, index, ref)

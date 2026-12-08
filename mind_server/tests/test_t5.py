@@ -41,3 +41,57 @@ async def test_recall_filters(config):
         assert (await s.call_tool('recall',dict(query='',**args)))['failed_check']=='not_searchable'
     assert s.recall('over_budget',ledgers=['refusals'])['records'][0]['lifecycle']=='active'
     with pytest.raises(Refused): s.recall('',since='2026-01-01')
+
+def test_write_size(config, monkeypatch):
+    from test_t7 import matter
+    from mind_server.proposals import propose
+    from mind_server.state import read_state
+    from mind_server.budgets import size
+    monkeypatch.setattr('mind_server.proposals.utc_now',lambda:'2026-12-08T00:00:00Z')
+    config.layers.L2=True
+    s=MindServer(config)
+    args=matter('thread')
+    landed=propose(s.store,**args)
+    base=read_state(s.store)[0][landed['id']]; base.pop('open')
+    config.limits.max_inline_bytes=size(base)+100
+    args['record']['content']['question']+='x'*100
+    assert propose(s.store,**args)['id']
+    args['record']['content']['question']+='x'
+    before={p.name:p.read_bytes() for p in s.store.root.glob('*.jsonl')}
+    with pytest.raises(Refused) as error: propose(s.store,**args)
+    assert error.value.check=='too_large'
+    args=matter('thread');args['record']['id']='x'*50000
+    with pytest.raises(Refused) as error: propose(s.store,**args)
+    assert error.value.check=='too_large'
+    assert before=={p.name:p.read_bytes() for p in s.store.root.glob('*.jsonl')}
+
+
+@pytest.mark.parametrize('key,value', [('answer_bytes',19999),('wake_bytes',19999)])
+def test_startup_byte_rules(config_path,key,value):
+    import json
+    from mind_server.config import load_config
+    c=json.loads(config_path.read_text());c['limits'][key]=value
+    config_path.write_text(json.dumps(c))
+    with pytest.raises(ValueError,match=key): load_config(config_path)
+
+
+def test_recall_bytes_labels_and_blobs(config):
+    from mind_server.budgets import size
+    s=MindServer(config)
+    for i in range(5):
+        s.observe(raw=str(i)*9000)
+    answer=s.recall('')
+    assert answer['bytes']==size(answer)<=config.limits.answer_bytes
+    assert answer['left_out']==5-len(answer['records'])>0
+    assert all(len(r['content']['raw'])==9000 for r in answer['records'])
+    escaped=s.observe(raw='\x00'*15000)['id']
+    answer=s.recall('',ledgers=['observations'],limit=1)
+    assert answer['records'][0]['id']==escaped and answer['records'][0]['oversize']
+    assert 'content' not in answer['records'][0]
+    assert answer['bytes']==size(answer)<=20000
+    blob=s.observe(raw='blob'*5000)['id']
+    answer=s.recall('',limit=1)
+    r=answer['records'][0]
+    assert r['id']==blob and r['content']['size']==20000 and 'raw' not in r['content']
+    assert r['content']['bytes_ref']['sha256']
+    assert s.recall('blobblobblob')['space']['matched']==0

@@ -56,10 +56,14 @@ class Store:
                                'ledger': name, 'created_at': utc_now()})
         return path
 
-    def append(self, ledger, record, prefix):
+    def append(self, ledger, record, prefix, max_bytes=None):
         with self.lock:
-            path = self.ledger(ledger)
             identifier = record_id(record, prefix)
+            if max_bytes is not None:
+                from .budgets import size
+                if size(dict(record, id=identifier)) > max_bytes:
+                    raise Refused('too_large', f'Whole stored record exceeds limits.max_inline_bytes ({max_bytes}).')
+            path = self.ledger(ledger)
             from .state import read_state
             records, links = read_state(self)
             if identifier in records or any(r['id'] == identifier for r in links):
@@ -68,12 +72,12 @@ class Store:
             append_json(path, record)
             return record
 
-    def record(self, caller, *, fields, ledger='observations', prefix='obs_'):
+    def record(self, caller, *, fields, ledger='observations', prefix='obs_', max_bytes=None):
         if any(key.startswith('claimed_') for key in caller):
             raise Refused('reserved_field', 'claimed_ fields are reserved for the server.')
         moved = {('claimed_' + key if key in SERVER_FIELDS else key): value for key, value in caller.items()}
         # Trusted fields always win; supplied server fields survive only as claims.
-        return self.append(ledger, {**moved, **fields}, prefix)
+        return self.append(ledger, {**moved, **fields}, prefix, max_bytes=max_bytes)
 
     def audit(self, entry):
         with self.lock:

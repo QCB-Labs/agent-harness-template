@@ -40,6 +40,18 @@ class Limits(Strict):
     max_inline_bytes: int = Field(ge=0)
     recall_per_call: int = Field(gt=0)
     recall_per_wake: int = Field(gt=0)
+    answer_bytes: int = Field(default=20000, gt=0)
+    wake_bytes: int = Field(default=48000, gt=0)
+    inspect_entries: int = Field(default=50, gt=0)
+    inspect_bytes: int = Field(default=16000, gt=0)
+
+    @model_validator(mode='after')
+    def byte_allowances(self):
+        if self.answer_bytes < self.max_inline_bytes + 4000:
+            raise ValueError('answer_bytes must be at least max_inline_bytes + 4000')
+        if self.wake_bytes < self.answer_bytes:
+            raise ValueError('wake_bytes must be at least answer_bytes')
+        return self
 
 
 class Channel(Strict):

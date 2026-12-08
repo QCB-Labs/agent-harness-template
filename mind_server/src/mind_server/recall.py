@@ -62,6 +62,8 @@ def recall(store, query, ledgers=None, kinds=None, since=None, include_supersede
         matched = [r for r in candidates if (include_superseded or r['lifecycle'] != 'superseded')
                    and any(needle in s.casefold() for s in strings(r.get('content', {})))]
         matched.sort(key=lambda r: (utc(r['at']), r['id']), reverse=True)
-        return dict(space=dict(ledgers=on, off=off, kinds=kinds, since=since, until=utc_now(),
+        answer = dict(space=dict(ledgers=on, off=off, kinds=kinds, since=since, until=utc_now(),
                                scanned=len(candidates), matched=len(matched)),
                     records=matched[:limit], left_out=max(0, len(matched)-limit))
+        from .budgets import pack_recall
+        return pack_recall(store, answer)
