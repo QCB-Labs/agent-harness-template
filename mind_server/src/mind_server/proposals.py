@@ -138,4 +138,11 @@ def propose(store, kind, record):
             from .state import derived_link
             link = derived_link(landed, index, ref)
             store.append('links',link,'lnk_')
+        from .associations import automatic_from
+        from .store import record_id
+        existing = {l['id'] for l in all_records(store)[1]}
+        for row in automatic_from(store, landed, records):
+            if record_id(row, 'lnk_') not in existing:
+                result = store.append('links', row, 'lnk_')
+                existing.add(result['id'])
         return {'id':landed['id'],'at':landed['at']}

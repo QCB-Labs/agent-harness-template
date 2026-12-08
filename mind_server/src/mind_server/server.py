@@ -34,6 +34,7 @@ class MindServer(FastMCP):
         self.tool()(self.observe)
         self.tool()(self.propose)
         self.tool()(self.inspect)
+        self.tool(name='link')(self.link)
         self.tool()(self.recall)
         self.tool()(self.read_blob)
         self.tool()(self.recent_observations)
@@ -49,7 +50,12 @@ class MindServer(FastMCP):
     async def list_tools(self):
         tools = await super().list_tools()
         for tool in tools:
+            from copy import deepcopy
+            tool.inputSchema = deepcopy(tool.inputSchema)
             tool.inputSchema['additionalProperties'] = False
+            if tool.name == 'link' and 'source' in tool.inputSchema['properties']:
+                tool.inputSchema['properties']['from'] = tool.inputSchema['properties'].pop('source')
+                tool.inputSchema['required'] = ['from' if k == 'source' else k for k in tool.inputSchema['required']]
             if tool.name == 'propose':
                 tool.inputSchema['allOf'] = [
                     {'if': {'properties': {'kind': {'const': kind}}},
@@ -84,6 +90,10 @@ class MindServer(FastMCP):
 
     def propose(self, kind: Kind, record: dict) -> dict:
         return propose(self.store, kind, record)
+
+    def link(self, source: str, to: str, reason: str, type: object = None) -> dict:
+        from .associations import link
+        return link(self.store, source, to, type, reason)
 
     def inspect(self, id: str, depth: int = 1) -> dict:
         return inspect(self.store, id, depth)
@@ -206,11 +216,14 @@ class MindServer(FastMCP):
         try:
             if name not in tools:
                 raise Refused('unknown_tool', 'This tool is not available.')
-            if name in ('propose', 'resolve', 'thread_close', 'commitment_close') and not self.config.layers.L2:
+            if name in ('propose', 'resolve', 'thread_close', 'commitment_close', 'link') and not self.config.layers.L2:
                 raise Refused('layer_disabled', 'L2 writes are disabled.')
             schema = dict(tools[name].inputSchema, additionalProperties=False)
             validate(arguments, schema)
-            if name == 'seal':
+            if name == 'link':
+                from .associations import link
+                result = link(self.store, arguments['from'], arguments['to'], arguments.get('type'), arguments['reason'])
+            elif name == 'seal':
                 from .sealing import seal
                 result = seal(self.store, **arguments, landed=landed)
             else:
@@ -220,6 +233,8 @@ class MindServer(FastMCP):
                 self.store.check_landed = []
             if name == 'recall' and 'null_token' in result:
                 landed.append(self.store.issued_tokens[result['null_token']]['id'])
+            if name == 'link' and not result.get('duplicate'):
+                landed.append(result['id'])
             if name in ['observe', 'propose', 'resolve', 'thread_close', 'commitment_close']:
                 landed.append(result['id'])
                 if name == 'propose':

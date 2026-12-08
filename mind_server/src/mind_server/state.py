@@ -90,12 +90,21 @@ def recover(store):
     """Repair derivable links first, then account for every durable id."""
     with store.lock:
         records, links = read_state(store)
-        existing = {(r['from'], r['index']) for r in links}
+        existing = {(r['from'], r['index']) for r in links if r['type'] == 'derived_from'}
         for record in records.values():
             for index, ref in enumerate(record.get('derived_from', [])):
                 if (record['id'], index) not in existing:
                     link = dict(derived_link(record, index, ref), recovered=True)
                     links.append(store.append('links', link, 'lnk_'))
+        from .associations import automatic_from
+        from .store import record_id
+        known = {r['id'] for r in links}
+        for record in records.values():
+            for row in automatic_from(store, record, records):
+                if record_id(row, 'lnk_') not in known:
+                    landed = store.append('links', dict(row, recovered=True), 'lnk_')
+                    links.append(landed)
+                    known.add(landed['id'])
         audited = set()
         path = store.root / 'audit.jsonl'
         if path.exists():

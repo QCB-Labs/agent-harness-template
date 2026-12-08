@@ -93,9 +93,9 @@ class Store:
                 header = json.loads(next(stream))
             except (StopIteration, ValueError) as error:
                 raise ValueError(f'invalid ledger header: {path.name}') from error
-        if isinstance(header, dict) and type(header.get('schema_version')) is int and header['schema_version'] != 6:
+        if isinstance(header, dict) and type(header.get('schema_version')) is int and header['schema_version'] != 7:
             raise ValueError(f'unsupported schema_version: {path.name}')
-        if (not isinstance(header, dict) or header.get('kind') != 'ledger_header' or header.get('schema_version') != 6
+        if (not isinstance(header, dict) or header.get('kind') != 'ledger_header' or header.get('schema_version') != 7
                 or header.get('ledger') != path.stem):
             raise ValueError(f'invalid ledger header: {path.name}')
 
@@ -109,7 +109,7 @@ class Store:
             from .canaries import registered
             if registered(self, name) or name in self.expected_ledgers:
                 raise OSError('Registered ledger is missing: ' + name)
-            append_json(path, {'kind': 'ledger_header', 'schema_version': 6,
+            append_json(path, {'kind': 'ledger_header', 'schema_version': 7,
                                'ledger': name, 'created_at': utc_now()})
         return path
 
