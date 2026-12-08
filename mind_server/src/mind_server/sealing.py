@@ -6,8 +6,9 @@ from .store import Refused
 from .integrity import digest
 
 
-def drain(store):
-    return {'capture': 'unavailable'}
+def drain(store, wake=None):
+    from .sweep import drain as capture_drain
+    return capture_drain(store, wake)
 
 
 def internal_observation(store, channel, raw, content):
@@ -27,7 +28,7 @@ def manifests(store):
     return list(ledger_rows(path)) if path.exists() else []
 
 
-def checkpoint(store, wake, closing, accepted=None):
+def checkpoint(store, wake, closing, accepted=None, drained=None):
     from .canaries import registry
     from .foundation import view
     with store.lock:
@@ -41,6 +42,8 @@ def checkpoint(store, wake, closing, accepted=None):
                 ledgers[ledger.stem] = dict(offset=len(data), sha256=digest(data))
         row = dict(kind='manifest', wake=wake, ledgers=ledgers, canaries=registry(store),
                    previous=previous, foundation=view(store)['sha256'], closing=closing, at=utc_now())
+        if drained is not None:
+            row['drained'] = drained
         if accepted is not None:
             row['accepted'] = accepted
         return store.append('manifests', row, 'man_')
@@ -87,7 +90,7 @@ def seal(store, keep, learned, not_owed, checked=None, emergency=False, landed=N
             landed.append(result['id'])
             landed.extend(link['id'] for link in all_records(store)[1] if link['from'] == result['id'])
         closing = dict(learned=learned, not_owed=not_owed, checked=checked, kept=kept, emergency=emergency)
-        manifest = checkpoint(store, store.config.session.wake, closing, accepted=getattr(store, 'accepted', None))
+        manifest = checkpoint(store, store.config.session.wake, closing, accepted=getattr(store, 'accepted', None), drained=drained)
         landed.append(manifest['id'])
         observation = seal_observation(store, manifest, drained)
         landed.append(observation['id'])

@@ -39,6 +39,8 @@ def details(store):
     manifested = {m['wake'] for m in manifests}
     wakes = {r['author']['wake'] for r in records if isinstance(r.get('author'), dict)
              and type(r['author'].get('wake')) is int and r['author']['wake'] < store.config.session.wake}
+    from .capture_http import mapping
+    wakes.update(r['wake'] for r in mapping(store).values() if r['wake'] < store.config.session.wake)
     dangling = [m for m in manifests if m['id'] not in named]
     unsealed = sorted(w for w in wakes if w not in manifested)
     missing = sorted(set(unsealed) | {m['wake'] for m in dangling if m['wake'] < store.config.session.wake})
@@ -96,13 +98,13 @@ def check(store):
                 from .state import recover
                 recover(store)
             for manifest in dangling:
-                observation = seal_observation(store, manifest, drain(store), recovered=True)
+                observation = seal_observation(store, manifest, manifest.get('drained', {'capture': 'unavailable'}), recovered=True)
                 landed.append(observation['id'])
             for wake in unsealed:
-                drained = drain(store)
+                drained = drain(store, wake)
                 closing = dict(learned='Recovered after an unsealed wake.', not_owed='Unknown after interruption.',
                                checked=None, kept=[], emergency=True)
-                manifest = checkpoint(store, wake, closing, accepted=accepted)
+                manifest = checkpoint(store, wake, closing, accepted=accepted, drained=drained)
                 landed.append(manifest['id'])
                 observation = seal_observation(store, manifest, drained, recovered=True)
                 landed.append(observation['id'])
