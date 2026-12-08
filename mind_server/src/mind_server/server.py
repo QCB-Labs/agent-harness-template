@@ -27,6 +27,7 @@ class MindServer(FastMCP):
         self.tool()(self.observe)
         self.tool()(self.propose)
         self.tool()(self.inspect)
+        self.tool()(self.recall)
         self.tool()(self.recent_observations)
         self.tool()(self.resolve)
         self.tool()(self.thread_close)
@@ -70,6 +71,12 @@ class MindServer(FastMCP):
 
     def inspect(self, id: str, depth: int = 1) -> dict:
         return inspect(self.store, id, depth)
+
+    def recall(self, query: str, ledgers: list[str] | None = None,
+               kinds: list[str] | None = None, since: str | None = None,
+               include_superseded: bool = False, limit: int | None = None) -> dict:
+        from .recall import recall
+        return recall(self.store, query, ledgers, kinds, since, include_superseded, limit)
 
     def recent_observations(self, limit: int = 20) -> list:
         return recent_observations(self.store, limit)

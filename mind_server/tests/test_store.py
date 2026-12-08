@@ -13,7 +13,7 @@ def test_claimed_fields_and_id(config):
     trusted = {'kind': 'observation', 'at': 'server', 'author': config.session.model_dump(),
                'authority': {'instruction': False}, 'external_origin': True, 'lifecycle': 'active', 'used_in': []}
     caller = {'id': 'fake', 'at': 'yesterday', 'authority': True, 'author': 'fake',
-              'external_origin': False, 'used_in': ['fake'], 'lifecycle': 'gone', 'content': 'é'}
+              'external_origin': False, 'used_in': ['fake'], 'lifecycle': 'gone', 'content': 'Ã©'}
     result = store.record(caller, fields=trusted)
     for key in caller.keys() & module.SERVER_FIELDS:
         assert result['claimed_' + key] == caller[key]
@@ -98,5 +98,6 @@ async def test_one_audit_per_call_and_private(config):
         assert entry['input'] in [{}, {'wake': 999}]
     assert entries[1]['refused'] and entries[2]['refused']
     assert all('startup' not in json.dumps(answer) for answer in answers)
-    assert {tool.name for tool in await server.list_tools()} == {'whoami', 'observe', 'propose', 'inspect', 'recent_observations', 'resolve', 'thread_close', 'commitment_close'}
+    assert {tool.name for tool in await server.list_tools()} == {'whoami', 'observe', 'propose', 'inspect', 'recent_observations', 'resolve', 'thread_close', 'commitment_close', 'recall'}
     assert {str(r.uri) for r in await server.list_resources()} == {'mind://threads/open', 'mind://commitments/open'}
+
