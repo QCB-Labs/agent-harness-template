@@ -25,7 +25,7 @@ external origin. Other own channels are configured explicitly.
 `whoami` reports agent, session, wake and a UTC clock. `observe` accepts exactly
 one of `raw` and `bytes_ref` (a lowercase SHA-256 digest), plus an optional domain
 list. Large text is stored verbatim as UTF-8 in immutable, hash-named blobs.
-Observations, refusals and audit entries use append-only JSONL with schema 2
+Observations, refusals and audit entries use append-only JSONL with schema 3
 headers. Success follows flush and fsync. Refusals remain durable with L1 off.
 No tool reads the audit or changes existing observations. Layer flags are visible
 only in the startup audit and operator status output.
@@ -50,7 +50,17 @@ through the chain; rulings are decisions with no evidence authority or type.
 hops. `recent_observations(limit=20)` returns this wake's newest observations
 with status and 80-character previews. Reads do not update stored records.
 
-Schema version 1 is rejected; no migration is provided. The example ingest key
+Schema versions 1 and 2 are rejected; no migration is provided. The example ingest key
 is for fixtures only. The test-only ingress validates channel and source kind
 permissions after applying the subagent wrapper. No live capture adapter,
 event deduplication, status transitions, recall or sealing is implemented.
+
+
+T7 adds thread and commitment proposals, contest/supersession relationships,
+and L2 tools `resolve`, `thread_close`, and `commitment_close`. The open-matter
+resources return at most 50 entries with an omitted count. All ledger queries
+use a single reader that folds relationships without editing the record.
+Named torn lines are skipped; unnamed malformed lines stop startup with their
+file and byte offset. Startup repairs missing derived links and missing audit
+coverage once. Links use indexed, typed references with timestamp-independent
+IDs. This package does not write torn markers or migrate older ledgers.

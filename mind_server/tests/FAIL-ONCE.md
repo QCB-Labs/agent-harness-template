@@ -57,3 +57,41 @@ Each production mutation ran its named test group, then original bytes were rest
 Total: 11 groups, 30 parameter instances. Initial version-test mutation passed because an unrelated version-2 audit header masked the defect; fixture isolated and all groups rerun. A runner summary check initially matched the word error in source excerpts; corrected to inspect only the pytest summary. Neither rejected run is counted.
 
 T4 final protocol check: `test_protocol_array_and_refusals` deliberately failed (1 failed, exit 1) with the explicit transport registration disabled. Restored and passed via the official in-process MCP client. Evidence: scratch-brief65/mutation-11.log. Final T4 total: 12 groups, 31 parameter instances.
+
+
+## T7 / Brief 66
+
+All 13 new test instances failed deliberately, in 11 mutation groups. The
+runner restores original source bytes in finally blocks. Evidence and the
+runner are in scratch-brief66/mutate.py and mutation-<group>.log.
+
+| Tests | Mutation group |
+|---|---|
+| test_torn_and_later_write | torn: ignore torn markers |
+| test_unnamed_bad_startup | bad: silently skip malformed lines |
+| test_link_identity | identity: omit index from hash |
+| test_fold_order; test_final_supersession (2 instances) | fold: disable superseded state |
+| test_version_two | version: accept schema 2 |
+| test_recovery | recovery: disable recovery |
+| test_contest_resolve | contest: disable contest pairs |
+| test_matter_validation | matter: corrupt no_default refusal |
+| test_closing_matters | closure: corrupt no_evidence refusal |
+| test_resources_order_and_cap | resources: empty capped results |
+| test_proposal_contests_transport_and_durability | transport: corrupt resolve action |
+
+torn: 1 failed, 12 deselected in 0.29s
+bad: 1 failed, 12 deselected in 0.27s
+identity: 1 failed, 12 deselected in 0.25s
+fold: 3 failed, 10 deselected in 0.49s
+version: 1 failed, 12 deselected in 0.26s
+recovery: 1 failed, 12 deselected in 0.53s
+contest: 1 failed, 12 deselected in 0.42s
+matter: 1 failed, 12 deselected in 1.07s
+closure: 1 failed, 12 deselected in 1.16s
+resources: 1 failed, 12 deselected in 2.07s
+transport: 1 failed, 12 deselected in 1.35s
+
+An initial runner attempt stopped on CRLF matching in the recovery mutation;
+source bytes were restored. A resolve-action mutation initially passed the
+transport test because it checked the remaining contest but not the loser.
+The loser assertion was added; every group was rerun and failed as above.

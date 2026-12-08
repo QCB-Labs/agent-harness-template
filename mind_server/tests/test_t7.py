@@ -30,9 +30,19 @@ def test_link_identity():
     assert record_id(link,'lnk_') != record_id(dict(link,index=1),'lnk_')
 
 
-def test_fold_order():
+def test_fold_order(config, monkeypatch):
     rows=[dict(id='a',kind='belief',lifecycle='active'),dict(id='b',kind='belief',contests='a',lifecycle='active'),dict(id='e',kind='event',action='resolve',winner='b',loser='a')]
     import itertools
+    from mind_server.server_io import append_json
+    store=Store(config)
+    paths=[]
+    for name, row in zip(('z_source','b_proposal','a_event'),rows):
+        path=store.ledger(name); append_json(path,row); paths.append(path)
+    original_glob=type(store.root).glob
+    for shuffled in itertools.permutations(paths):
+        monkeypatch.setattr(type(store.root),'glob',lambda path, pattern: iter(shuffled) if path==store.root else original_glob(path,pattern))
+        state,_=read_state(store)
+        assert state['a']['lifecycle']=='superseded' and state['b']['lifecycle']=='active'
     for order in itertools.permutations(rows):
         state=fold({r['id']:dict(r) for r in order})
         assert state['a']['lifecycle']=='superseded' and state['b']['lifecycle']=='active'
@@ -158,3 +168,38 @@ def test_resources_order_and_cap(config):
     assert [r['at'] for r in threads['entries']]==[f'{i:03}' for i in range(50)]
     assert [r['by'] for r in commitments['entries']]==[f'{2000+i}-01-01T00:00:00Z' for i in range(50)]
     assert commitments['entries'][0]['overdue'] and not commitments['entries'][-1]['overdue']
+
+@pytest.mark.asyncio
+async def test_proposal_contests_transport_and_durability(config,monkeypatch):
+    from test_t4 import capture, proposal
+    from mind_server.server import MindServer
+    from mind_server import server_io
+    server=MindServer(config); config.layers.L2=True
+    obs=capture(server)['id']
+    per=(await server.call_tool('propose',proposal('percept',[obs])))['id']
+    a=(await server.call_tool('propose',proposal('belief',[per])))['id']
+    b=(await server.call_tool('propose',proposal('impression',[per],contests=a)))['id']
+    c=(await server.call_tool('propose',proposal('procedure',[per],contests=b)))['id']
+    assert (await server.call_tool('inspect',dict(id=a)))['record']['lifecycle']=='contested'
+    before={p.name:p.read_bytes() for p in server.store.root.glob('*.jsonl')}
+    calls=[]; real=server_io.os.fsync
+    def fsync(fd): calls.append(fd); real(fd)
+    monkeypatch.setattr(server_io.os,'fsync',fsync)
+    result=await server.call_tool('resolve',dict(winner=b,loser=a,reason='tested'))
+    assert result['id'].startswith('evt_') and len(calls)>=2
+    assert read_state(server.store)[0][a]['lifecycle']=='superseded'
+    assert read_state(server.store)[0][b]['lifecycle']=='contested'
+    assert all((server.store.root/name).read_bytes().startswith(data) for name,data in before.items())
+    assert (await server.call_tool('resolve',dict(winner=b,loser=obs,reason='wrong')))['failed_check']=='wrong_kind'
+    config.layers.L2=False
+    assert (await server.call_tool('resolve',dict(winner=b,loser=c,reason='off')))['failed_check']=='layer_disabled'
+    config.layers.L2=True
+    assert (await server.call_tool('propose',proposal('belief',[per],supersedes=c)))['id']
+    assert read_state(server.store)[0][c]['lifecycle']=='superseded'
+    from mcp import ClientSession
+    from mcp.shared.memory import create_connected_server_and_client_session
+    async with create_connected_server_and_client_session(server._mcp_server) as client:
+        resources=await client.list_resources()
+        assert len(resources.resources)==2
+        answer=await client.read_resource('mind://threads/open')
+        assert json.loads(answer.contents[0].text)==dict(entries=[],omitted=0)

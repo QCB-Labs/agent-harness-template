@@ -39,6 +39,14 @@ class MindServer(FastMCP):
         tools = await super().list_tools()
         for tool in tools:
             tool.inputSchema['additionalProperties'] = False
+            if tool.name == 'propose':
+                tool.inputSchema['allOf'] = [
+                    {'if': {'properties': {'kind': {'const': kind}}},
+                     'then': {'properties': {'record': {'properties': {
+                         'content': {'type': 'object', 'properties': {
+                             key: {'type': 'string'} for key in keys}}}}}}}
+                    for kind, keys in [('thread', ['question', 'closes_when', 'default_if_untouched']),
+                                       ('commitment', ['to', 'what', 'by', 'evidence_of_done'])]]
             if tool.name == 'recent_observations':
                 tool.outputSchema = None
             for property_schema in tool.inputSchema.get('properties', {}).values():
@@ -96,6 +104,8 @@ class MindServer(FastMCP):
         try:
             if name not in tools:
                 raise Refused('unknown_tool', 'This tool is not available.')
+            if name in ('propose', 'resolve', 'thread_close', 'commitment_close') and not self.config.layers.L2:
+                raise Refused('layer_disabled', 'L2 writes are disabled.')
             schema = dict(tools[name].inputSchema, additionalProperties=False)
             validate(arguments, schema)
             result = getattr(self, name)(**arguments)
