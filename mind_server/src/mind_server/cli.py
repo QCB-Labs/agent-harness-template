@@ -64,12 +64,12 @@ def main():
                     elif args.command == 'verify-backup':
                         if not args.name:
                             raise ValueError('verify-backup requires a folder')
-                        output = backups.verify_backup(args.name)
+                        output = backups.verify_backup(args.name, Path(config.paths.ledgers) / config.agent)
                         code = 0 if output['passed'] else 1
                     else:
                         if not args.name or not args.target:
                             raise ValueError('restore requires backup and target folders')
-                        output = backups.restore(args.name, args.target, args.accept_findings)
+                        output = backups.restore(args.name, args.target, args.accept_findings, Path(config.paths.ledgers) / config.agent)
                 print(json.dumps(output))
                 return code
         except (OSError, ValueError) as error:

@@ -72,3 +72,16 @@ def test_locked(config, config_path, monkeypatch, capsys, command):
             run(config_path, monkeypatch, capsys, command)
     finally:
         server.store.close()
+
+def test_gaps_figures_and_since(config, config_path, monkeypatch, capsys):
+    from mind_server.sealing import checkpoint
+    server = MindServer(config)
+    drained = dict(capture='incomplete', gaps=[{'step': 3}], unconfirmed=2,
+                   missing_result=1, late_arrivals=4)
+    checkpoint(server.store, config.session.wake, dict(learned='words', not_owed='none',
+               checked=None, kept=[], emergency=False), drained=drained)
+    server.store.close()
+    _, rows = run(config_path, monkeypatch, capsys, 'gaps')
+    assert all(rows[0][k] == v for k, v in drained.items())
+    _, rows = run(config_path, monkeypatch, capsys, 'gaps', '--since', '2099-01-01T00:00:00Z')
+    assert rows == []
