@@ -9,7 +9,7 @@ from mind_server.store import Refused
 
 
 def records(server):
-    return [json.loads(line) for line in (server.store.root / 'observations.jsonl').read_text(encoding='utf-8').splitlines()[1:]]
+    return [r for r in map(json.loads, (server.store.root / 'observations.jsonl').read_text(encoding='utf-8').splitlines()[1:]) if r.get('kind') != 'canary']
 
 
 @pytest.mark.asyncio
@@ -36,7 +36,7 @@ async def test_extra_tool_fields(config, field):
     server = MindServer(config)
     result = await server.call_tool('observe', {'raw': 'x', field: 'forged'})
     assert result['failed_check'] == 'schema'
-    assert not (server.store.root / 'observations.jsonl').exists()
+    assert records(server) == []
     schema = next(tool for tool in await server.list_tools() if tool.name == 'observe').inputSchema
     assert schema['additionalProperties'] is False
     assert set(schema['properties']) == {'raw', 'bytes_ref', 'domain'}

@@ -17,7 +17,7 @@ def ledger_rows(path):
             continue
         if not isinstance(record, dict):
             raise ValueError(f'invalid ledger line: {path.name} offset {offset}')
-        if record.get('kind') not in ('ledger_header', 'torn'):
+        if record.get('kind') not in ('ledger_header', 'torn', 'canary'):
             yield record
 
 
@@ -44,16 +44,25 @@ def fold(records):
 
 
 def read_state(store):
-    records, links = {}, []
-    for path in sorted(store.root.glob('*.jsonl')):
-        if path.stem == 'audit':
+    records, links, failed = {}, [], []
+    from .canaries import SEARCHABLE, verify
+    names = set(SEARCHABLE) | {p.stem for p in store.root.glob('*.jsonl') if p.stem != 'audit'}
+    for name in sorted(names):
+        path = store.root / (name + '.jsonl')
+        try:
+            store._validate_header(path)
+            rows = list(ledger_rows(path))
+            if name in SEARCHABLE and store.config.layers.L3:
+                verify(store, path)
+        except (OSError, ValueError, KeyError):
+            failed.append(name)
             continue
-        store._validate_header(path)
-        for record in ledger_rows(path):
+        for record in rows:
             if record.get('kind') == 'link':
                 links.append(record)
             if 'id' in record:
                 records[record['id']] = record
+    store.failed_ledgers = failed
     return fold(records), links
 
 
