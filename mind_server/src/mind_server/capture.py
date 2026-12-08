@@ -1,0 +1,107 @@
+"""Event identity and append-only capture status transitions."""
+import hashlib
+import json
+import re
+from .server_io import utc_now
+from .store import Refused
+from .state import ledger_rows
+
+TRANSITIONS = {'generated': {'delivered', 'unconfirmed'}, 'unconfirmed': {'delivered'}, 'missing_result': {'delivered', 'failed'}, 'delivered': set(), 'failed': set()}
+
+def payload_hash(data):
+    try:
+        text = data.decode('utf-8')
+    except UnicodeDecodeError:
+        return hashlib.sha256(data).hexdigest()
+    try:
+        value = json.loads(text)
+    except ValueError:
+        value = None
+    if isinstance(value, dict):
+        value.pop('observation_id', None)
+        data = json.dumps(value, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode('utf-8')
+    else:
+        data = re.sub(r'(?:\r?\n)?observation: obs_[0-9a-f]{16}$', '', text).encode('utf-8')
+    return hashlib.sha256(data).hexdigest()
+
+def key(event):
+    return tuple(event[k] for k in ('client', 'conversation', 'call', 'part'))
+
+def rebuild(store):
+    index, records = {}, {}
+    path = store.root / 'observations.jsonl'
+    if path.exists():
+        for row in ledger_rows(path):
+            if row.get('kind') == 'status':
+                if row['of'] in records:
+                    records[row['of']]['status'] = row['status']
+                    records[row['of']]['seen'].add(row['status'])
+            elif row.get('kind') == 'observation' and row.get('event'):
+                record = dict(row, seen={row['status']})
+                records[row['id']] = record
+                group = index.setdefault(key(row['event']), [])
+                if row.get('resolves'):
+                    group[:] = [record]
+                else:
+                    group.append(record)
+    store.event_index = index
+    return records
+
+def change_status(store, row, status, route, by=None):
+    if status in row['seen']:
+        return None
+    if status not in TRANSITIONS[row['status']]:
+        raise Refused('refused_transition', 'Status transition is not allowed.')
+    fields = dict(kind='status', of=row['id'], status=status, route=route, at=utc_now())
+    if by:
+        fields['by'] = by
+    result = store.append('observations', fields, 'sts_')
+    row['seen'].add(status)
+    row['status'] = status
+    return result
+
+def capture(store, *, channel, source, event, status, route, raw, bytes_ref, cards, step):
+    from .observations import write_observation, BytesRef
+    rebuild(store)
+    if status == 'missing_result':
+        if raw is not None or bytes_ref is not None:
+            raise Refused('schema', 'missing_result has no payload.')
+        digest = None
+    else:
+        if (raw is None) == (bytes_ref is None):
+            raise Refused('content_choice', 'Supply exactly one payload.')
+        if raw is not None:
+            if not isinstance(raw, str):
+                raise Refused('schema', 'raw must be text.')
+            data = raw.encode('utf-8')
+        else:
+            try:
+                ref = BytesRef.model_validate(bytes_ref)
+            except ValueError as error:
+                raise Refused('schema', str(error)) from error
+            path = store.resolve_blob('blobs/' + ref.sha256)
+            if not path.exists() or hashlib.sha256(path.read_bytes()).hexdigest() != ref.sha256:
+                raise Refused('invalid_blob', 'Blob is missing or does not match.')
+            data = path.read_bytes()
+        digest = payload_hash(data)
+    group = store.event_index.get(key(event), [])
+    same = next((r for r in group if r['payload_hash'] == digest), None)
+    if same:
+        changed = change_status(store, same, status, route)
+        return {'id': same['id'], 'outcome': 'status' if changed else ('variant_duplicate' if same.get('variant_of') else 'duplicate')}, ([changed['id']] if changed else [])
+    fields = {'payload_hash': digest}
+    placeholder = group[0] if group and group[0]['content'].get('missing') else None
+    if placeholder:
+        if status not in ('delivered', 'failed'):
+            raise Refused('refused_transition', 'A missing result resolves as delivered or failed.')
+        fields['resolves'] = placeholder['id']
+    elif group:
+        fields['variant_of'] = group[0]['id']
+    if step is not None:
+        fields['step'] = step
+    result = write_observation(store, channel=channel, source=source, raw=raw, bytes_ref=bytes_ref, event=event, status=status, route=route, cards=cards, capture_fields=fields)
+    landed = [result['id']]
+    if placeholder:
+        landed.append(change_status(store, placeholder, status, route, by=result['id'])['id'])
+    rebuild(store)
+    return {'id': result['id'], 'outcome': 'variant' if 'variant_of' in fields else 'new'}, landed

@@ -17,10 +17,11 @@ class Event(Strict):
 
 
 class Request(Strict):
+    step: int | None = Field(default=None, ge=0)
     key: str
     channel: str
     source: Source
     event: Event
-    status: Literal['generated', 'delivered', 'failed', 'missing_result', 'unconfirmed']
+    status: Literal['generated', 'delivered', 'failed', 'missing_result']
     route: Literal['boundary', 'hook', 'sweep', 'recovered']
     cards: list[str] | None = None

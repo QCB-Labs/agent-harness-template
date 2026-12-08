@@ -55,12 +55,12 @@ def test_channels_event_and_domain(config):
     event = {'client': 'fixture', 'conversation': 'c', 'call': '1', 'part': 0}
     for channel in ['private_thought', 'memory', 'unknown']:
         ingest(server.store, key='test', channel=channel, source={'kind': 'unknown'},
-               raw='x', event=event, status='delivered', route='boundary')
+               raw='x', event=dict(event, call=channel), status='delivered', route='boundary')
     own, memory, unknown = records(server)
     assert own['external_origin'] is False
     assert memory['external_origin'] is True and unknown['external_origin'] is True
     assert own['domain'] == ['self'] and unknown['domain'] == ['system']
-    assert all(r['event'] == event and r['provenance']['source'] == {'kind': 'unknown'} for r in records(server))
+    assert all(r['event'] == dict(event, call=r['provenance']['channel']) and r['provenance']['source'] == {'kind': 'unknown'} for r in records(server))
 
 
 @pytest.mark.asyncio

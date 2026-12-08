@@ -17,7 +17,7 @@ def _ingest(store, *, key, channel, source, event, status, route, raw=None, byte
     from .ingress import Request
     try:
         request = Request.model_validate(dict(key=key, channel=channel, source=source, event=event,
-                                             status=status, route=route, cards=cards))
+                                             status=status, route=route, cards=cards, step=step))
     except ValueError as error:
         raise Refused('schema', str(error)) from error
     source = request.source.model_dump(exclude_none=True)
@@ -28,23 +28,26 @@ def _ingest(store, *, key, channel, source, event, status, route, raw=None, byte
     allowed = store.config.ingest.keys.get(key)
     if allowed is None or channel not in allowed.channels or source['kind'] not in allowed.source_kinds:
         raise Refused('ingest_not_allowed', 'Key does not permit this channel and source kind.')
-    return write_observation(store, channel=channel, source=source, raw=raw, bytes_ref=bytes_ref,
-                             event=event, status=status, route=route, cards=cards)
+    from .capture import capture
+    return capture(store, channel=channel, source=source, raw=raw, bytes_ref=bytes_ref, event=event, status=status, route=route, cards=cards, step=step)
+
 
 
 def write_observation(store, *, channel, source, raw=None, bytes_ref=None, domain=None,
-                      event=None, status='delivered', route='model', cards=None):
+                      event=None, status='delivered', route='model', cards=None, capture_fields=None):
     config = store.config
     if not config.layers.L1:
         raise Refused('layer_disabled', 'Observation writes are disabled.', 'Ask the operator to enable observation writes.')
-    if (raw is None) == (bytes_ref is None):
+    if status != "missing_result" and (raw is None) == (bytes_ref is None):
         raise Refused('content_choice', 'Supply exactly one of raw and bytes_ref.')
     entry = config.channels.get(channel)
     memory = channel.startswith('tool:') and channel[5:] in config.memory_tools
     domains = domain if domain is not None else (entry.domain if entry else ['system'])
     if not isinstance(domains, list) or any(item not in Domain.__args__ for item in domains):
         raise Refused('schema', 'Invalid domain list.')
-    if raw is not None:
+    if status == "missing_result":
+        content = {"missing": True}
+    elif raw is not None:
         if not isinstance(raw, str):
             raise Refused('schema', 'raw must be a string.')
         data = raw.encode('utf-8')
@@ -83,6 +86,7 @@ def write_observation(store, *, channel, source, raw=None, bytes_ref=None, domai
               'content': content, 'event': event, 'status': status, 'route': route,
               'carried_types': [provenance_type]}
     with store.lock:
+        fields.update(capture_fields or {})
         record = store.record({}, fields=fields)
     return {'id': record['id'], 'at': record['at']}
 
@@ -91,12 +95,27 @@ def ingest(store, *, key, channel, source, event, status, route, raw=None, bytes
     with store.lock:
         if store.integrity_failed or store.integrity_findings:
             raise Refused('integrity_failed', 'Repair integrity findings first.')
+        from .capture import rebuild
+        before = {identifier: row['status'] for identifier, row in rebuild(store).items()}
         try:
-            result = _ingest(store, key=key, channel=channel, source=source, event=event, status=status, route=route, raw=raw, bytes_ref=bytes_ref, cards=cards, step=step)
+            result, landed = _ingest(store, key=key, channel=channel, source=source, event=event, status=status, route=route, raw=raw, bytes_ref=bytes_ref, cards=cards, step=step)
         except Refused as error:
             output, identifier = store.refusal('/ingest', error)
             store.audit(dict(at=utc_now(), call='/ingest', output=output, landed=[], refused=[identifier]))
             raise
-        result = dict(result, outcome='new')
-        store.audit(dict(at=utc_now(), call='/ingest', output=result, landed=[result['id']], refused=[]))
+        from .capture_http import mapping
+        from .sealing import manifests
+        registered = mapping(store).get(event['conversation'])
+        late = bool(registered and any(m['wake'] == registered['wake'] for m in manifests(store)))
+        store.audit(dict(at=utc_now(), call='/ingest', output=result, landed=landed, refused=[], late=late, late_confirmation=result['outcome']=='status' and before.get(result['id'])=='unconfirmed'))
+        return result
+
+
+def trusted_ingest(store, **body):
+    from .capture import capture
+    from .ingress import Request
+    envelope = Request.model_validate(dict(key='sweep', **{k: body[k] for k in ('channel','source','event','status','route')}, cards=body.get('cards')))
+    with store.lock:
+        result, landed = capture(store, **{k: body.get(k) for k in ('channel','source','event','status','route','raw','bytes_ref','cards','step')})
+        store.audit(dict(at=utc_now(), call='/ingest', output=result, landed=landed, refused=[]))
         return result

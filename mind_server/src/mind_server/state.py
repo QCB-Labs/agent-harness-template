@@ -29,6 +29,12 @@ def contest_pairs(records):
 
 
 def fold(records):
+    statuses = [r for r in records.values() if r.get('kind') == 'status']
+    for row in statuses:
+        if row['of'] in records:
+            records[row['of']]['status'] = row['status']
+            records[row['of']]['route'] = row['route']
+    records = {k: v for k, v in records.items() if v.get('kind') != 'status'}
     superseded = {r['supersedes'] for r in records.values() if r.get('supersedes')}
     superseded.update(r['loser'] for r in records.values() if r.get('action') == 'resolve')
     contested = {key for pair in contest_pairs(records) for key in pair}
@@ -94,7 +100,8 @@ def recover(store):
             for entry in ledger_rows(path):
                 audited.update(entry.get('landed', []))
                 audited.update(entry.get('refused', []))
-        missing = list(dict.fromkeys(r['id'] for r in [*records.values(), *links] if r['id'] not in audited))
+        raw_records = [r for rows in store.ledger_records.values() for r in rows if 'id' in r]
+        missing = list(dict.fromkeys(r['id'] for r in [*raw_records, *links] if r['id'] not in audited))
         if missing:
             store.audit(dict(call='recovery', input=None, output=None,
                              landed=missing, refused=[], recovered=True))

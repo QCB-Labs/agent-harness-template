@@ -75,6 +75,8 @@ class Store:
         self.ledger('audit')
         self.ledger('manifests')
         self.issued_tokens = {}
+        from .capture import rebuild
+        rebuild(self)
 
     def close(self):
         self.writer.close()

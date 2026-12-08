@@ -113,7 +113,10 @@ async def test_proposal_refusals(config, kind, refs, changes, check):
 async def test_delivery_and_card_gate(config,status):
     config.layers.L2=True
     server=MindServer(config)
-    obs=capture(server,status=status,cards=['yes'])['id']
+    obs=capture(server,status='generated' if status=='unconfirmed' else status,raw=None if status=='missing_result' else 'snapshot',cards=['yes'])['id']
+    if status=='unconfirmed':
+        from mind_server.capture import rebuild, change_status
+        change_status(server.store,rebuild(server.store)[obs],'unconfirmed','drain')
     before=(server.store.root/'observations.jsonl').read_bytes()
     r=await server.call_tool('propose',proposal('percept',[{'id':obs,'card':'yes'}]))
     if status in ['delivered','failed']:
@@ -122,7 +125,7 @@ async def test_delivery_and_card_gate(config,status):
         assert bad['failed_check']=='card_not_in_observation'
         assert len(rows(server,'percepts'))==1 and len(rows(server,'links'))==1
     else:
-        assert r['failed_check']=='not_delivered'
+        assert r['failed_check']==('no_content' if status=='missing_result' else 'not_delivered')
         assert rows(server,'percepts')==[] and rows(server,'links')==[]
         assert rows(server,'refusals') and rows(server,'audit')[-1]['refused']
     assert (server.store.root/'observations.jsonl').read_bytes()==before
@@ -210,7 +213,7 @@ async def test_union_duplicate_links_and_durability(config,monkeypatch):
     config.layers.L2=True
     server=MindServer(config)
     a=capture(server,channel='subagent:fixture')['id']
-    b=capture(server)['id']
+    b=capture(server,event=dict(client='test',conversation='c',call='2',part=0))['id']
     real=server_io.os.fsync
     syncs=[]
     def fsync(fd):

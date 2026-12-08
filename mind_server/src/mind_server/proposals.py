@@ -104,6 +104,8 @@ def propose(store, kind, record):
             if identifier not in records:
                 raise Refused('unknown_record','Cited record does not exist.')
             cited = records[identifier]
+            if cited.get('content', {}).get('missing'):
+                raise Refused('no_content', 'This placeholder has no content.')
             if cited['kind'] == 'observation' and cited['status'] not in ['delivered','failed']:
                 raise Refused('not_delivered','Observation delivery has not been seen.')
             if isinstance(ref, dict) and (cited['kind'] != 'observation' or ref['card'] not in cited['content'].get('cards', [])):
