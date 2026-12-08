@@ -12,7 +12,7 @@ def test_torn_and_later_write(config):
     bad=b'{broken\n'
     with path.open('ab') as stream:
         stream.write(bad)
-        stream.write((json.dumps(dict(kind='torn',offset=offset,length=len(bad),sha256=hashlib.sha256(bad).hexdigest()))+'\n').encode())
+        stream.write((json.dumps(dict(kind='torn',ranges=[dict(offset=offset,length=len(bad),sha256=hashlib.sha256(bad).hexdigest())]))+'\n').encode())
     store.close()
     store=Store(config)
     landed=store.append('observations',dict(kind='observation',raw='later'),'obs_')
@@ -21,7 +21,7 @@ def test_torn_and_later_write(config):
 
 def test_unnamed_bad_startup(config):
     store=Store(config); path=store.ledger('observations'); offset=path.stat().st_size
-    with path.open('ab') as stream: stream.write(b'{bad\n')
+    with path.open('ab') as stream: stream.write(b'{bad\n{"kind":"observation"}\n')
     store.close()
     damaged = Store(config)
     assert damaged.integrity_failed

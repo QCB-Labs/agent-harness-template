@@ -2,22 +2,24 @@
 import json
 
 
-def ledger_rows(path, data=None):
+def ledger_rows(path, data=None, start=0):
+    from .torn import skipped_offsets
+    raw = path.read_bytes() if data is None else data
+    torn = skipped_offsets(raw)
     lines, offset = [], 0
-    for line in (path.read_bytes() if data is None else data).splitlines(keepends=True):
+    for line in raw.splitlines(keepends=True):
         try:
             record = json.loads(line) if line.strip() else None
         except ValueError:
             record = None
         lines.append((offset, line, record))
         offset += len(line)
-    torn = {r['offset'] for _, _, r in lines if isinstance(r, dict) and r.get('kind') == 'torn'}
     for offset, line, record in lines:
         if offset in torn or not line.strip():
             continue
         if not isinstance(record, dict):
             raise ValueError(f'invalid ledger line: {path.name} offset {offset}')
-        if record.get('kind') not in ('ledger_header', 'torn', 'canary'):
+        if offset >= start and record.get('kind') not in ('ledger_header', 'torn', 'canary'):
             yield record
 
 

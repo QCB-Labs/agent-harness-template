@@ -53,6 +53,8 @@ class Store:
         # Startup retains T7's strict parsing rule, even for damaged canaries.
         from .state import ledger_rows
         try:
+            from .torn import repair
+            repair(self)
             for path in self.root.glob('*.jsonl'):
                 self._validate_header(path)
                 list(ledger_rows(path))

@@ -48,7 +48,7 @@ def test_version_four_refused(config):
 async def test_parse_failure_preserves_evidence(config):
     store = Store(config)
     with (store.root / 'observations.jsonl').open('ab') as stream:
-        stream.write(b'{bad\n')
+        stream.write(b'{bad\n{"kind":"observation"}\n')
     before = {p.name: p.read_bytes() for p in store.root.glob('*.jsonl')}
     store.close()
     server = MindServer(config)
