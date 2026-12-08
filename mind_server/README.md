@@ -1,6 +1,6 @@
 # Mind server
 
-Independent Python 3.12+ package for T1 through T7: loopback MCP identity, durable observations, proposals and evidence-chain inspection.
+Independent Python 3.12+ package for T1 through T8: loopback MCP identity, durable observations, proposals and evidence-chain inspection.
 
 Install from this repository at a reviewed, full 40-character commit:
 
@@ -22,10 +22,10 @@ state outside the installed package. Both protected external channels must have
 `own: false` when configured. An omitted channel uses domain `system` and an
 external origin. Other own channels are configured explicitly.
 
-`whoami` reports agent, session, wake and a UTC clock. `observe` accepts exactly
+`whoami` reports agent, session, wake, a UTC clock and the cached wake-check result. `observe` accepts exactly
 one of `raw` and `bytes_ref` (a lowercase SHA-256 digest), plus an optional domain
 list. Large text is stored verbatim as UTF-8 in immutable, hash-named blobs.
-Observations, refusals and audit entries use append-only JSONL with schema 4
+Observations, refusals and audit entries use append-only JSONL with schema 5
 headers. Success follows flush and fsync. Refusals remain durable with L1 off.
 No tool reads the audit or changes existing observations. Layer flags are visible
 only in the startup audit and operator status output.
@@ -50,18 +50,18 @@ through the chain; rulings are decisions with no evidence authority or type.
 hops. `recent_observations(limit=20)` returns this wake's newest observations
 with status and 80-character previews. Reads do not update stored records.
 
-Schema versions 1, 2 and 3 are rejected; no migration is provided. The example ingest key
+Schema versions 1, 2, 3 and 4 are rejected; no migration is provided. The example ingest key
 is for fixtures only. The test-only ingress validates channel and source kind
 permissions after applying the subagent wrapper. No live capture adapter,
-event deduplication, status transitions or sealing is implemented.
+event deduplication or status transitions are implemented.
 
 
 T7 adds thread and commitment proposals, contest/supersession relationships,
 and L2 tools `resolve`, `thread_close`, and `commitment_close`. The open-matter
 resources return at most 50 entries with an omitted count. All ledger queries
 use a single reader that folds relationships without editing the record.
-Named torn lines are skipped; unnamed malformed lines stop startup with their
-file and byte offset. Startup repairs missing derived links and missing audit
+Named torn lines are skipped; unnamed malformed lines enter integrity-fail mode
+with their file and byte offset. Startup repairs missing derived links and missing audit
 coverage once. Links use indexed, typed references with timestamp-independent
 IDs. This package does not write torn markers or migrate older ledgers.
 
@@ -75,7 +75,7 @@ All memory readers share the operator-configured wake byte allowance in
 `state/budget.json`. Recall also shares a wake record allowance. Accounting is
 atomic under the store writer lock and survives restarts; unreadable accounting
 fails closed and is reported by the operator `status` command. Refusals and
-`whoami` are free. The cross-process writer lock remains T8 work.
+`whoami` are free. The lifetime OS writer lock is independent of byte accounting.
 
 Answers expose exact `bytes` and `wake_bytes_left`; recall adds `records_left`.
 Recent observations and open-matter resources return `{entries, omitted, ...}`.
@@ -93,8 +93,7 @@ All 13 new test instances have targeted fail-once evidence in tests/FAIL-ONCE.md
 
 
 T6 adds startup canaries in every searchable ledger, with exact-line SHA-256
-anchors written atomically to the private install/canaries.json. L3 enables
-checking: unreadable, malformed or unanchored ledgers are excluded individually.
+anchors written atomically to the private install/canaries.json. L3 enables recall checking: unreadable, malformed or unanchored ledgers are excluded individually.
 Recall reports degraded and failed ledgers for damage in its space or its
 links/events dependencies. It never issues absence evidence on a degraded read.
 A registered missing ledger is not recreated; restoring it is operator work.
@@ -125,3 +124,68 @@ Template: 1928 passed, 1 skipped, 5 xfailed on Python 3.14, unchanged from T5.
 All 52 new instances have targeted fail-once evidence: 29 mutation groups,
 57 failed executions including repeated checks, with exact source restoration.
 See tests/FAIL-ONCE.md; the full run report is SCRATCH/REPORT-68.md.
+
+
+T8 adds wake integrity and sealing, independent of L1?L3. The server holds an OS
+lock on `<ledgers>/<agent>/.writer.lock` for its lifetime; another server or a
+writing operator command using the same ledgers refuses, even with a different
+state path. The OS releases the lock on process death. In-process appends remain
+serialized. Schema 5 is required; this release provides no migration.
+
+Set `foundation.path` to an operator-owned UTF-8 identity file (relative paths
+resolve beside config). Only a genuine first install pins its raw-byte SHA-256
+and writes the installed marker. Later missing/changed/unreadable bytes, invalid
+UTF-8, changed paths, or missing/invalid pins are findings, never automatic
+re-pins. `mind://foundation` returns text, current hash, pin metadata, matches and
+error, subject to the shared byte budget. Explicit operator re-pinning takes the
+same writer lock:
+
+```text
+mind-server --config <absolute-config-path> pin-foundation
+mind-server --config <absolute-config-path> accept-findings
+```
+
+`seal(keep, learned, not_owed, checked?, emergency?)` runs the empty drain hook
+(`capture: unavailable`), promotes keep items through propose, checkpoints every
+JSONL ledger except manifests, then appends its seal observation. Closing words
+are stored in both manifest and observation. `NONE` requires a nonempty checked
+description. A refused keep leaves already-landed records intact and the wake
+unsealed; the single seal audit includes their IDs and links. A persisted manifest
+prevents a second seal for that wake. Checkpoints pin exact byte offsets, prefix
+hashes, canary anchors, the current foundation hash and the exact previous
+manifest line's hash, including its newline. Later writes belong to the next
+checkpoint. Manifests have headers and no canary; audit remains checkpointed.
+
+Startup locks first and checks raw manifest/prefix bytes before parsing or
+recovery. Parsing failures, missing required write ledgers (observations,
+manifests, audit), and failed required canaries enter integrity-fail mode: no
+ledger writes or recreation, state-only integrity findings, and only whoami is
+served. Repair or restore and restart. Header-only audit and manifests ledgers
+are initialized on a fresh install so later absence is detectable. T6's clean
+header-plus-canary interrupted registration remains repairable; a missing anchor
+for an observation ledger containing records fails closed.
+
+The first whoami verifies integrity, foundation and unsealed wakes in that order,
+then recovers only after verification. A dangling manifest supplies the original
+closing words for its recovered seal, including after a same-wake restart.
+Older wakes without a manifest receive an emergency checkpoint and seal. The
+recovered observation's author is the current session and recovered_in is the
+current wake. Findings and recovery are cached until restart. Internal seal and
+wake-check observations use direct_observation provenance, delivered status,
+server route and external_origin false, irrespective of layer/channel flags.
+
+Integrity damage blocks recovery until the operator accepts the exact findings
+and full current ledger fingerprints. Changed bytes or findings invalidate that
+acceptance. Accepted findings remain visible with status accepted; the next
+checkpoint records its acceptance filename as the new baseline. Historical
+accepted chain findings remain visible only while the anchored manifest prefix
+still matches. Required write-ledger failure still requires restoration.
+`mind://manifest` returns the latest manifest and this wake's cached check (null
+before the first whoami), under the same resource byte allowance.
+
+T8 validation (2026-12-08): package 201 passed on Python 3.14 and
+3.12, versus 156 each at Step 0. Template: 1928 passed, 1 skipped, 5 xfailed on Python 3.14.
+All 45 new test instances have fail-once evidence in tests/FAIL-ONCE.md: 29
+production mutation groups plus three observed edge failures, with relevant
+mutation rechecks and byte-for-byte source restoration. No capture, sweep,
+status-transition writer, adapter, backup or probe isolation was added.
