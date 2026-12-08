@@ -64,3 +64,25 @@ def derived_link(record, index, ref):
     if isinstance(ref, dict):
         result['card'] = ref['card']
     return result
+
+
+def recover(store):
+    """Repair derivable links first, then account for every durable id."""
+    with store.lock:
+        records, links = read_state(store)
+        existing = {(r['from'], r['index']) for r in links}
+        for record in records.values():
+            for index, ref in enumerate(record.get('derived_from', [])):
+                if (record['id'], index) not in existing:
+                    link = dict(derived_link(record, index, ref), recovered=True)
+                    links.append(store.append('links', link, 'lnk_'))
+        audited = set()
+        path = store.root / 'audit.jsonl'
+        if path.exists():
+            for entry in ledger_rows(path):
+                audited.update(entry.get('landed', []))
+                audited.update(entry.get('refused', []))
+        missing = [r['id'] for r in [*records.values(), *links] if r['id'] not in audited]
+        if missing:
+            store.audit(dict(call='recovery', input=None, output=None,
+                             landed=missing, refused=[], recovered=True))

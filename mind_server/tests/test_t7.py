@@ -42,3 +42,20 @@ def test_version_two(config):
     store=Store(config); path=store.ledger('observations')
     path.write_text(json.dumps(dict(kind='ledger_header',schema_version=2,ledger='observations'))+'\n')
     with pytest.raises(ValueError,match='schema_version'): Store(config)
+
+def test_recovery(config):
+    from mind_server.state import recover, derived_link
+    store=Store(config)
+    records=[]
+    for kind in ('observation','percept','episode','belief','impression','procedure','ruling','thread','commitment','refusal','event'):
+        records.append(store.append(kind+'s',dict(kind=kind,at=kind,derived_from=[]),'x_'))
+    proposal=store.append('percepts',dict(kind='percept',at='now',derived_from=[records[0]['id'],records[0]['id']]),'per_')
+    expected=[record_id(derived_link(proposal,i,r),'lnk_') for i,r in enumerate(proposal['derived_from'])]
+    recover(store)
+    state,links=read_state(store)
+    assert [l['id'] for l in links]==expected and all(l['recovered'] for l in links)
+    audit=[json.loads(line) for line in (store.root/'audit.jsonl').read_text().splitlines()[1:]]
+    assert set(audit[0]['landed'])==set(state)|set(expected)
+    before={p.name:p.read_bytes() for p in store.root.glob('*.jsonl')}
+    recover(store)
+    assert before=={p.name:p.read_bytes() for p in store.root.glob('*.jsonl')}

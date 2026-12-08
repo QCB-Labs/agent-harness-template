@@ -17,6 +17,8 @@ class MindServer(FastMCP):
     def __init__(self, config):
         self.config = config
         self.store = Store(config)
+        from .state import recover
+        recover(self.store)
         self.audit_path = Path(config.paths.ledgers) / config.agent / 'audit.jsonl'
         super().__init__('mind-server', host=config.bind.host, port=config.bind.port)
         self.store.audit({'at': utc_now(), 'startup': config.layers.model_dump()})
