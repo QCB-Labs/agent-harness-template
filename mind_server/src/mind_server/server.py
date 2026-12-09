@@ -58,7 +58,9 @@ class MindServer(FastMCP):
 
     def streamable_http_app(self):
         from .auth import AuthApp
-        return AuthApp(super().streamable_http_app(), self.sessions)
+        app = super().streamable_http_app()
+        self.sessions.manager = self.session_manager
+        return AuthApp(app, self.sessions)
 
     async def list_tools(self):
         tools = await super().list_tools()
@@ -89,7 +91,8 @@ class MindServer(FastMCP):
         result = await self.call_tool(name, arguments)
         from .budgets import serialize
         return CallToolResult(content=[TextContent(type='text', text=serialize(result))],
-                              structuredContent=result if isinstance(result, dict) else None)
+                              structuredContent=result if isinstance(result, dict) else None,
+                              isError=bool(isinstance(result, dict) and result.get('refused')))
 
     def seal(self, keep: list[dict], learned: str, not_owed: str,
              checked: str | None = None, emergency: bool = False) -> dict:
@@ -244,10 +247,18 @@ class MindServer(FastMCP):
         return bounded(await self._call_tool(name, arguments), self.config.limits.answer_bytes)
 
     async def _call_tool(self, name, arguments):
+        from .auth import identity
+        caller = identity.get()
+        if not self.sessions.live(caller):
+            return dict(refused=True, failed_check='unauthenticated')
         if name in ('seal', 'whoami'):
             import asyncio
             while self.capture_pending:
-                await asyncio.gather(*tuple(self.capture_pending))
+                await asyncio.shield(asyncio.gather(*tuple(self.capture_pending)))
+        tools = {tool.name: tool for tool in await self.list_tools()}
+        # No await from this check through the synchronous write and its audit.
+        if not self.sessions.live(caller):
+            return dict(refused=True, failed_check='unauthenticated')
         if self.store.unhealthy:
             if name == 'whoami':
                 return self.whoami()
@@ -265,7 +276,6 @@ class MindServer(FastMCP):
             result = dict(refused=True, failed_check='integrity_failed', reason='Repair integrity findings first.')
             self.store.audit(dict(at=utc_now(), call=name, input=arguments, output=result, landed=[], refused=[]))
             return result
-        tools = {tool.name: tool for tool in await self.list_tools()}
         landed, refused = [], []
         try:
             if name not in tools:

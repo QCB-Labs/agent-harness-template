@@ -56,6 +56,10 @@ class Sessions:
         self.store = store
         self.lock = RLock()
         self.pending, self.sessions, self.bindings = {}, {}, {}
+        self.requests, self.timers = {}, {}
+        self.manager = None
+        self.loop = None
+        self.cleanup_tasks = set()
         self.last_refusal = float('-inf')
         self.suppressed = 0
         path = Path(store.config.paths.install) / 'server-id.json'
@@ -69,12 +73,53 @@ class Sessions:
     def writable(self):
         return not self.store.integrity_failed and not getattr(self.store, 'unhealthy', False)
 
+    def live(self, context):
+        if context is None:
+            return True  # Direct local calls carry no HTTP identity.
+        with self.lock:
+            return time.monotonic() < self.sessions.get(context['session_hash'], float('-inf'))
+
+    def _revoke_locked(self, hashed):
+        self.sessions.pop(hashed, None)
+        timer = self.timers.pop(hashed, None)
+        if timer:
+            timer.cancel()
+        tasks = self.requests.pop(hashed, set())
+        transports = [key for key, owner in self.bindings.items() if owner == hashed]
+        for key in transports:
+            del self.bindings[key]
+        # Queue cancellation outside the lock, on the owning event loop.
+        if self.loop and not self.loop.is_closed():
+            self.loop.call_soon_threadsafe(self._finish_revocation, tasks, transports)
+
+    def _finish_revocation(self, tasks, transports):
+        for task in tasks:
+            task.cancel()
+        if self.manager:
+            for key in transports:
+                transport = self.manager._server_instances.get(key)
+                if transport is not None:
+                    task = self.loop.create_task(self.manager._discard_session(key, transport))
+                    self.cleanup_tasks.add(task)
+                    task.add_done_callback(self.cleanup_tasks.discard)
+
+    def expire(self, hashed):
+        with self.lock:
+            if time.monotonic() >= self.sessions.get(hashed, float('-inf')):
+                self._revoke_locked(hashed)
+
+    def _timer_locked(self, hashed):
+        if self.loop and hashed not in self.timers:
+            self.timers[hashed] = self.loop.call_later(
+                max(0, self.sessions[hashed] - time.monotonic()), self.expire, hashed)
+
     def purge(self):
         now = time.monotonic()
         with self.lock:
             self.pending = {k: v for k, v in self.pending.items() if now < v}
-            self.sessions = {k: v for k, v in self.sessions.items() if now < v}
-            self.bindings = {k: v for k, v in self.bindings.items() if v in self.sessions}
+            for hashed, deadline in list(self.sessions.items()):
+                if now >= deadline:
+                    self._revoke_locked(hashed)
 
     def audit_refusal(self, code):
         with self.lock:
@@ -102,6 +147,10 @@ class Sessions:
                         expires_at=(datetime.now(timezone.utc) + timedelta(seconds=60)).isoformat())
 
     def open(self, body):
+        try:
+            self.loop = asyncio.get_running_loop()
+        except RuntimeError:
+            pass
         challenge, signature = body.get('challenge'), body.get('signature')
         decode(challenge, 32)
         raw = decode(signature, 64)
@@ -129,12 +178,13 @@ class Sessions:
                     raise LoginError(503, 'writer_unhealthy') from None
             del self.pending[challenge]
             if len(self.sessions) >= 8:
-                del self.sessions[next(iter(self.sessions))]
+                self._revoke_locked(next(iter(self.sessions)))
             seconds = self.store.config.auth.session_seconds
             self.sessions[hashed] = time.monotonic() + seconds
+            self._timer_locked(hashed)
             return dict(session=token, expires_at=(datetime.now(timezone.utc) + timedelta(seconds=seconds)).isoformat())
 
-    def authenticate(self, authorization, transport=None):
+    def authenticate(self, authorization, transport=None, handle=None):
         self.purge()
         if not authorization or not authorization.startswith('Bearer '):
             raise LoginError(401, 'unauthenticated')
@@ -143,6 +193,9 @@ class Sessions:
             matched = next((key for key in self.sessions if hmac.compare_digest(key, hashed)), None)
             if matched is None or (transport is not None and not hmac.compare_digest(self.bindings.get(transport, ''), matched)):
                 raise LoginError(401, 'unauthenticated')
+            if handle is not None:
+                self.requests.setdefault(matched, set()).add(handle)
+            self._timer_locked(matched)
             return dict(agent=self.store.config.agent, session_hash=matched), self.sessions[matched]
 
 
@@ -154,6 +207,7 @@ class AuthApp:
         if scope['type'] != 'http':
             return await self.app(scope, receive, send)
         sessions = self.sessions
+        sessions.loop = asyncio.get_running_loop()
         sessions.purge()
         request = Request(scope, receive)
         path = scope['path']
@@ -181,20 +235,27 @@ class AuthApp:
                 return await JSONResponse(result)(scope, receive, send)
             if path in ('/ingest', '/wake'):
                 return await self.app(scope, receive, send)
-            context, deadline = sessions.authenticate(request.headers.get('authorization'), request.headers.get('mcp-session-id'))
+            handle = asyncio.current_task()
+            context, deadline = sessions.authenticate(request.headers.get('authorization'), request.headers.get('mcp-session-id'), handle)
             token = identity.set(context)
             async def bound_send(message):
                 if message['type'] == 'http.response.start':
                     for key, value in message.get('headers', []):
                         if key.lower() == b'mcp-session-id':
                             with sessions.lock:
+                                if not sessions.live(context):
+                                    raise asyncio.CancelledError()
                                 sessions.bindings[value.decode()] = context['session_hash']
                 await send(message)
             try:
-                await asyncio.wait_for(self.app(scope, receive, bound_send), max(0, deadline - time.monotonic()))
-            except TimeoutError:
-                pass  # Cancels an open stream at the session's deadline.
+                await self.app(scope, receive, bound_send)
+            except asyncio.CancelledError:
+                if sessions.live(context):
+                    raise
+                # The response closes when revocation cancels its stream.
             finally:
+                with sessions.lock:
+                    sessions.requests.get(context['session_hash'], set()).discard(handle)
                 identity.reset(token)
         except LoginError as error:
             if error.status in (400, 401):
