@@ -199,9 +199,7 @@ class MindServer(FastMCP):
                 result = measure(reader(), remaining, None)
                 if result['bytes'] > min(self.config.limits.answer_bytes, remaining):
                     raise spent(self.store, data)
-                from .wake import soft
-                if not soft(self.store):
-                    write_budget(self.store, dict(data, bytes_spent=data['bytes_spent'] + result['bytes']))
+                write_budget(self.store, dict(data, bytes_spent=data['bytes_spent'] + result['bytes']))
             except Refused as error:
                 result, identifier = self.store.refusal(name, error)
                 refused.append(identifier)

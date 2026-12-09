@@ -25,7 +25,7 @@ external origin. Other own channels are configured explicitly.
 `whoami` reports agent, session, wake, a UTC clock and the cached wake-check result. `observe` accepts exactly
 one of `raw` and `bytes_ref` (a lowercase SHA-256 digest), plus an optional domain
 list. Large text is stored verbatim as UTF-8 in immutable, hash-named blobs.
-Observations, refusals and audit entries use append-only JSONL with schema 7
+Observations, refusals and audit entries use append-only JSONL with schema 8
 headers. Success follows flush and fsync. Refusals remain durable with L1 off.
 No tool reads the audit or changes existing observations. Layer flags are visible
 only in the startup audit and operator status output.
@@ -130,7 +130,7 @@ T8 adds wake integrity and sealing, independent of L1?L3. The server holds an OS
 lock on `<ledgers>/<agent>/.writer.lock` for its lifetime; another server or a
 writing operator command using the same ledgers refuses, even with a different
 state path. The OS releases the lock on process death. In-process appends remain
-serialized. Schema 7 is required; this release provides no migration.
+serialized. Schema 8 is required; this release provides no migration.
 
 Set `foundation.path` to an operator-owned UTF-8 identity file (relative paths
 resolve beside config). Only a genuine first install pins its raw-byte SHA-256
@@ -333,3 +333,49 @@ foundation pin's path; ledger bytes and pinned hashes stay unchanged. Every
 rewrite and the final offline check are recorded in `state/restore.json`, with
 the original `backup.json` beside it. Client reference strings stay unchanged.
 Daily/before-change scheduling and deployment rollback belong to T12.
+
+## Review fixes (schema 8)
+
+Schema 7 is refused; there is no migration or live deployment. Findings acceptance
+binds the exact findings and ledger prefixes, blob inventory, canary registry,
+foundation pin and manifest anchor before startup writes. Historical `accepted`
+metadata is never authorization. Each checkpoint publishes an atomic
+`state/manifest-anchor.json` after syncing its manifest. The two permitted
+one-checkpoint crash windows are repaired once and audited at startup.
+
+MCP HTTP requires an agent-signed login. The operator runs
+`mind-server --config <config.json> register-agent-key <base64-public-key>`;
+replacement requires `--replace`. The server stores only this public key.
+POST `/session/challenge`, then POST `/session/open` with the challenge and an
+Ed25519 signature over the UTF-8 string
+`mind-server.session.v1:<agent>:<server_id>:<challenge>`. Use the returned token
+as `Authorization: Bearer <session>` on every MCP request. All base64 is strict,
+canonical and padded. Challenges expire after 60 seconds; sessions after
+`auth.session_seconds` (default 7200). There are at most 16 pending challenges
+and eight live sessions. Login bodies are capped at 4096 bytes. A transport
+session stays bound to its opening token. Ingest credentials and MCP sessions
+are separate. Restoring a backup generates a new server ID.
+
+Hard integrity mode permits only whoami and no ledger writes. Soft mode permits
+reads and their audit entries, but no writing tools, captures or null tokens.
+The wake allowance continues to be charged in memory during soft mode.
+Every verification updates the gate. Seal text is external model text without
+factual authority. Referenced blobs are verified by startup, check, backup and
+restore; new blobs are synced and published exclusively, preserving corrupt old
+files in `state/torn-blobs/`.
+
+Ledger append/flush/fsync failure latches the writer and records
+`state/unhealthy.json` best effort. Further writes and ingest refuse; whoami and
+offline status expose writer health. Recovery must pass and every ledger must
+be fsynced before a restart clears the latch. Login still works in memory in
+hard mode or with an unhealthy writer. Audit logs store session hashes, never
+session tokens; authentication refusals are rate limited and suppressed counts
+appear in whoami.
+
+All tool, resource and ingest/wake answers obey the answer byte cap. Refusal
+reasons have at most 300 characters and schema errors show location and expected
+type, never the submitted value. Large write receipts retain an ID prefix,
+count and left_out; the audit retains every committed ID. Transcript cursors
+include a consumed-prefix hash. Replacement records a gap, resets the cursor
+and sweeps again; terminal-event replays are counted without refusal. The gap
+makes capture incomplete at the next checkpoint.

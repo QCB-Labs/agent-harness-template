@@ -9,6 +9,9 @@ from .budgets import measure, size, visible, label
 
 
 def read_budget(store):
+    cached = getattr(store, 'memory_budget', None)
+    if cached is not None and cached['wake'] == store.config.session.wake:
+        return dict(cached)
     path = Path(store.config.paths.state) / 'budget.json'
     try:
         data = json.loads(path.read_text(encoding='utf-8'))
@@ -27,6 +30,10 @@ def read_budget(store):
 
 
 def write_budget(store, data):
+    from .wake import soft
+    if soft(store):
+        store.memory_budget = dict(data)
+        return
     path = Path(store.config.paths.state) / 'budget.json'
     temp = None
     try:
@@ -37,6 +44,8 @@ def write_budget(store, data):
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(temp, path)
+        if hasattr(store, 'memory_budget'):
+            del store.memory_budget
     except OSError as error:
         raise Refused('budget_state_unwritable', 'Cannot durably write budget.json; answer withheld.') from error
     finally:
@@ -124,10 +133,8 @@ def budgeted(mode):
                 data = read_budget(store)
                 answer = fn(store, *args, **kwargs)
                 answer, count = pack(store, answer, mode, data)
-                from .wake import soft
-                if not soft(store):
-                    write_budget(store, dict(wake=data['wake'], bytes_spent=data['bytes_spent']+answer['bytes'],
-                                             records_returned=data['records_returned']+count))
+                write_budget(store, dict(wake=data['wake'], bytes_spent=data['bytes_spent']+answer['bytes'],
+                                         records_returned=data['records_returned']+count))
                 return answer
         return call
     return decorate

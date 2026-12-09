@@ -25,6 +25,8 @@ async def test_live_integrity_soft_gate(config):
             assert answer['failed_check'] == 'integrity_failed'
         answer = await server.call_tool('recall', dict(query='nothing matches this'))
         assert answer['degraded'] and 'null_token' not in answer
+        again = await server.call_tool('recall', dict(query='nothing matches this'))
+        assert again['wake_bytes_left'] < answer['wake_bytes_left']
         assert before == {p.name:p.read_bytes() for p in server.store.root.glob('*.jsonl') if p.stem != 'audit'}
     finally:
         server.store.close()

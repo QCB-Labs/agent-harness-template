@@ -4,7 +4,7 @@ from pathlib import Path
 from .capture_http import mapping
 from .capture import rebuild, change_status
 from .state import ledger_rows
-from .integrity import atomic
+from .integrity import atomic, digest
 from .server_io import utc_now
 from .store import Refused
 
@@ -36,17 +36,18 @@ def sweep(store, wake):
             continue
         file = (Path(config.capture.transcripts) / registration['transcript']).resolve()
         cursor = cursors.get(conversation, {'file': str(file), 'offset': 0})
-        if cursor['file'] != str(file):
-            gaps.append({'conversation': conversation, 'reason': 'transcript_changed'})
-            continue
         try:
             data = file.read_bytes()
         except OSError:
             gaps.append({'conversation': conversation, 'reason': 'transcript_missing'})
             continue
-        if len(data) < cursor['offset']:
-            gaps.append({'conversation': conversation, 'reason': 'transcript_short'})
-            continue
+        replaced = (cursor['file'] != str(file) or len(data) < cursor['offset'] or
+                    cursor.get('prefix_sha256', digest(data[:cursor['offset']])) != digest(data[:cursor['offset']]))
+        if replaced:
+            gaps.append({'conversation': conversation, 'reason': 'transcript_changed'})
+            cursor = {'file':str(file), 'offset':0, 'prefix_sha256':digest(b'')}
+            cursors[conversation] = cursor
+            atomic(path,cursors)
         steps, read_gaps = read_fixture(conversation, cursor, data)
         gaps.extend(read_gaps)
         for index, (row, end) in enumerate(steps):
@@ -54,7 +55,7 @@ def sweep(store, wake):
             if tool == 'mind.seal':
                 break
             if tool.startswith('mind.') or tool in config.capture.ignore_tools:
-                cursors[conversation] = {'file': str(file), 'offset': end}
+                cursors[conversation] = {'file': str(file), 'offset': end, 'prefix_sha256':digest(data[:end])}
                 atomic(path, cursors)
                 continue
             missing = row.get('result') is None and 'error' not in row
@@ -65,13 +66,22 @@ def sweep(store, wake):
             if raw is not None and not isinstance(raw, str):
                 raw = json.dumps(raw, ensure_ascii=False)
             kind = 'self' if tool in config.memory_tools else config.capture.source_kinds.get(tool, 'site')
+            from .capture import key, TRANSITIONS
+            rebuild(store)
+            event = dict(client='fixture', conversation=conversation, call=row['call'], part=row.get('part',0))
+            group = store.event_index.get(key(event), [])
+            if replaced and group and status not in TRANSITIONS[group[0]['status']]:
+                store.audit(dict(at=utc_now(), call='sweep_replay', output={'outcome':'replayed'}, landed=[], refused=[]))
+                cursors[conversation] = {'file':str(file), 'offset':end, 'prefix_sha256':digest(data[:end])}
+                atomic(path,cursors)
+                continue
             from .observations import trusted_ingest
             try:
                 trusted_ingest(store, channel='tool:' + tool, source={'kind': kind}, event=dict(client='fixture', conversation=conversation, call=row['call'], part=row.get('part', 0)), raw=raw, status=status, route='sweep', cards=row.get('cards'), step=row['step'])
             except (Refused, OSError) as error:
                 gaps.append({'conversation': conversation, 'reason': str(error), 'offset': cursor['offset']})
                 break
-            cursors[conversation] = {'file': str(file), 'offset': end}
+            cursors[conversation] = {'file': str(file), 'offset': end, 'prefix_sha256':digest(data[:end])}
             atomic(path, cursors)
     for gap in gaps:
         store.audit(dict(at=utc_now(), call='sweep_gap', gap=gap, landed=[], refused=[]))
@@ -94,7 +104,7 @@ def drain(store, wake=None):
         from .sealing import manifests
         previous = manifests(store)
         offsets = previous[-1]['ledgers'] if previous else {}
-        result = {name: 0 for name in ('boundary', 'hook', 'sweep', 'recovered', 'duplicates', 'variants', 'deferred', 'failed', 'missing_result', 'unconfirmed', 'late_confirmations', 'late_arrivals')}
+        result = {name: 0 for name in ('boundary', 'hook', 'sweep', 'recovered', 'duplicates', 'variants', 'deferred', 'failed', 'missing_result', 'unconfirmed', 'late_confirmations', 'late_arrivals', 'replayed')}
         for name in ('observations', 'audit'):
             path = store.root / (name + '.jsonl')
             data = path.read_bytes()
@@ -110,6 +120,7 @@ def drain(store, wake=None):
                         result['unconfirmed'] += 1
                 else:
                     outcome = row.get('output', {}).get('outcome') if isinstance(row.get('output'), dict) else None
+                    result['replayed'] += outcome == 'replayed'
                     result['duplicates'] += outcome in ('duplicate', 'variant_duplicate', 'status')
                     result['late_arrivals'] += bool(row.get('late'))
                     result['late_confirmations'] += bool(row.get('late_confirmation'))
