@@ -31,11 +31,12 @@ def sweep(store, wake):
     path = Path(config.paths.state) / 'cursors.json'
     cursors = json.loads(path.read_bytes()) if path.exists() else {}
     gaps = []
+    changed_gaps = []
     for conversation, registration in mapping(store).items():
         if registration['wake'] != wake:
             continue
         file = (Path(config.capture.transcripts) / registration['transcript']).resolve()
-        cursor = cursors.get(conversation, {'file': str(file), 'offset': 0})
+        cursor = cursors.get(conversation, {'file': str(file), 'offset': 0, 'generation': 0})
         try:
             data = file.read_bytes()
         except OSError:
@@ -43,9 +44,20 @@ def sweep(store, wake):
             continue
         replaced = (cursor['file'] != str(file) or len(data) < cursor['offset'] or
                     cursor.get('prefix_sha256', digest(data[:cursor['offset']])) != digest(data[:cursor['offset']]))
+        cursor.setdefault('generation', 0)
         if replaced:
-            gaps.append({'conversation': conversation, 'reason': 'transcript_changed'})
-            cursor = {'file':str(file), 'offset':0, 'prefix_sha256':digest(b'')}
+            gap = dict(conversation=conversation, reason='transcript_changed',
+                       offset=cursor['offset'], prefix_sha256=cursor.get('prefix_sha256'),
+                       generation=cursor['generation'])
+            already = any(row.get('gap', {}).get('reason') == 'transcript_changed'
+                          and row['gap'].get('conversation') == conversation
+                          and row['gap'].get('generation') == cursor['generation']
+                          for row in ledger_rows(store.root / 'audit.jsonl'))
+            if not already:
+                store.audit(dict(at=utc_now(), call='sweep_gap', gap=gap, landed=[], refused=[]))
+            changed_gaps.append(gap)
+            cursor = dict(file=str(file), offset=0, prefix_sha256=digest(b''),
+                          generation=cursor['generation'] + 1, resweep=True)
             cursors[conversation] = cursor
             atomic(path,cursors)
         steps, read_gaps = read_fixture(conversation, cursor, data)
@@ -55,7 +67,7 @@ def sweep(store, wake):
             if tool == 'mind.seal':
                 break
             if tool.startswith('mind.') or tool in config.capture.ignore_tools:
-                cursors[conversation] = {'file': str(file), 'offset': end, 'prefix_sha256':digest(data[:end])}
+                cursors[conversation] = dict(cursor, file=str(file), offset=end, prefix_sha256=digest(data[:end]))
                 atomic(path, cursors)
                 continue
             missing = row.get('result') is None and 'error' not in row
@@ -70,9 +82,9 @@ def sweep(store, wake):
             rebuild(store)
             event = dict(client='fixture', conversation=conversation, call=row['call'], part=row.get('part',0))
             group = store.event_index.get(key(event), [])
-            if replaced and group and status not in TRANSITIONS[group[0]['status']]:
+            if cursor.get('resweep') and group and status not in TRANSITIONS[group[0]['status']]:
                 store.audit(dict(at=utc_now(), call='sweep_replay', output={'outcome':'replayed'}, landed=[], refused=[]))
-                cursors[conversation] = {'file':str(file), 'offset':end, 'prefix_sha256':digest(data[:end])}
+                cursors[conversation] = dict(cursor, file=str(file), offset=end, prefix_sha256=digest(data[:end]))
                 atomic(path,cursors)
                 continue
             from .observations import trusted_ingest
@@ -81,11 +93,12 @@ def sweep(store, wake):
             except (Refused, OSError) as error:
                 gaps.append({'conversation': conversation, 'reason': str(error), 'offset': cursor['offset']})
                 break
-            cursors[conversation] = {'file': str(file), 'offset': end, 'prefix_sha256':digest(data[:end])}
+            cursors[conversation] = dict(cursor, file=str(file), offset=end, prefix_sha256=digest(data[:end]))
             atomic(path, cursors)
+            cursor = cursors[conversation]
     for gap in gaps:
         store.audit(dict(at=utc_now(), call='sweep_gap', gap=gap, landed=[], refused=[]))
-    return gaps
+    return gaps + changed_gaps
 
 def drain(store, wake=None):
     wake = store.config.session.wake if wake is None else wake

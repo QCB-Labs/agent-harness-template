@@ -56,6 +56,15 @@ def checkpoint(store, wake, closing, accepted=None, drained=None):
         from .wake import own_auxiliary_write
         own_auxiliary_write(store, 'manifest_anchor')
         store.audit(dict(at=utc_now(), call='checkpoint', manifest=result['id'], wake=wake, landed=[], refused=[]))
+        # A completed checkpoint ends replay mode for this wake's conversations.
+        from .capture_http import mapping
+        cursors_path = Path(store.config.paths.state) / 'cursors.json'
+        if cursors_path.exists():
+            cursors = json.loads(cursors_path.read_bytes())
+            for conversation, registration in mapping(store).items():
+                if registration['wake'] == wake and conversation in cursors:
+                    cursors[conversation].pop('resweep', None)
+            atomic(cursors_path, cursors)
         return result
 
 
