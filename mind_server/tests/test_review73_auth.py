@@ -33,7 +33,13 @@ def test_login_signature_refusals(config, bad):
                       **({'agent':'different'} if bad == 'agent' else {}),
                       **({'server_id':'different'} if bad == 'server' else {}))
         if bad == 'expired':
-            server.sessions.pending[body['challenge']] = time.monotonic()
+            from unittest.mock import patch
+            now = time.monotonic()
+            with patch('mind_server.auth.time.monotonic', return_value=now+61):
+                with pytest.raises(LoginError) as caught:
+                    server.sessions.open(body)
+                assert caught.value.status == 401
+            return
         if bad == 'reused':
             server.sessions.open(body)
         with pytest.raises(LoginError) as caught:
@@ -71,12 +77,6 @@ def test_session_limits_restart_registration_and_audit(config):
         with pytest.raises(ValueError, match='replace'):
             register_key(config, public)
         register_key(config, public, True)
-        for _ in range(16):
-            server.sessions.challenge()
-        with pytest.raises(LoginError) as caught:
-            server.sessions.challenge()
-        assert caught.value.status == 429
-        server.sessions.pending.clear()
         tokens = [server.sessions.open(signed(server, key))['session'] for _ in range(9)]
         with pytest.raises(LoginError):
             server.sessions.authenticate('Bearer ' + tokens[0])

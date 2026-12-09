@@ -55,7 +55,8 @@ class Sessions:
     def __init__(self, store):
         self.store = store
         self.lock = RLock()
-        self.pending, self.sessions, self.bindings = {}, {}, {}
+        self.used, self.sessions, self.bindings = {}, {}, {}
+        self.challenge_secret = secrets.token_bytes(32)
         self.requests, self.timers = {}, {}
         self.manager = None
         self.loop = None
@@ -116,7 +117,7 @@ class Sessions:
     def purge(self):
         now = time.monotonic()
         with self.lock:
-            self.pending = {k: v for k, v in self.pending.items() if now < v}
+            self.used = {k: v for k, v in self.used.items() if now < v}
             for hashed, deadline in list(self.sessions.items()):
                 if now >= deadline:
                     self._revoke_locked(hashed)
@@ -137,14 +138,10 @@ class Sessions:
                     self.store.latch()
 
     def challenge(self):
-        with self.lock:
-            self.purge()
-            if len(self.pending) >= 16:
-                raise LoginError(429, 'challenge_limit')
-            value = base64.b64encode(secrets.token_bytes(32)).decode()
-            self.pending[value] = time.monotonic() + 60
-            return dict(challenge=value, server_id=self.server_id,
-                        expires_at=(datetime.now(timezone.utc) + timedelta(seconds=60)).isoformat())
+        payload = secrets.token_bytes(16) + int((time.monotonic() + 60) * 1000).to_bytes(8, 'big')
+        value = base64.b64encode(payload + hmac.digest(self.challenge_secret, payload, 'sha256')).decode()
+        return dict(challenge=value, server_id=self.server_id,
+                    expires_at=(datetime.now(timezone.utc) + timedelta(seconds=60)).isoformat())
 
     def open(self, body):
         try:
@@ -152,11 +149,14 @@ class Sessions:
         except RuntimeError:
             pass
         challenge, signature = body.get('challenge'), body.get('signature')
-        decode(challenge, 32)
+        encoded = decode(challenge, 56)
         raw = decode(signature, 64)
         with self.lock:
             self.purge()
-            if challenge not in self.pending:
+            if not hmac.compare_digest(encoded[24:], hmac.digest(self.challenge_secret, encoded[:24], 'sha256')):
+                raise LoginError(401, 'unauthenticated')
+            deadline = int.from_bytes(encoded[16:24], 'big') / 1000
+            if time.monotonic() >= deadline or challenge in self.used:
                 raise LoginError(401, 'unauthenticated')
             try:
                 key = json.loads((Path(self.store.config.paths.install) / 'agent-key.json').read_bytes())
@@ -176,7 +176,7 @@ class Sessions:
                     if hasattr(self.store, 'latch'):
                         self.store.latch()
                     raise LoginError(503, 'writer_unhealthy') from None
-            del self.pending[challenge]
+            self.used[challenge] = deadline
             if len(self.sessions) >= 8:
                 self._revoke_locked(next(iter(self.sessions)))
             seconds = self.store.config.auth.session_seconds
