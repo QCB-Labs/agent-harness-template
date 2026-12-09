@@ -72,6 +72,28 @@ def check_bytes(store):
                 findings.append(dict(kind='manifest_chain', line=index))
                 store.bad_manifest = True
             previous = digest(line)
+    if not manifests:
+        anchor_path = Path(store.config.paths.state) / 'manifest-anchor.json'
+        try:
+            anchor_path.read_bytes()
+        except FileNotFoundError:
+            pass
+        except OSError:
+            findings.append(dict(kind='manifest_anchor', reason='Unreadable anchor names missing manifests'))
+        else:
+            findings.append(dict(kind='manifest_anchor', reason='The manifests named by the anchor are gone'))
+        from .state import ledger_rows
+        sealed = False
+        for name in ('observations', 'audit'):
+            try:
+                for row in ledger_rows(store.root / (name + '.jsonl')):
+                    content = row.get('content')
+                    if (isinstance(content, dict) and content.get('seal')) or row.get('call') == 'checkpoint':
+                        sealed = True
+            except (OSError, ValueError):
+                pass
+        if sealed:
+            findings.append(dict(kind='manifest_missing'))
     if manifests:
         latest = manifests[-1]
         expected_anchor = dict(id=latest['id'], sha256=digest(exact_lines[-1]), offset=len(manifest_bytes))

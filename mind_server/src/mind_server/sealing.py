@@ -55,6 +55,7 @@ def checkpoint(store, wake, closing, accepted=None, drained=None):
                dict(id=result['id'], sha256=digest(raw.splitlines(keepends=True)[-1]), offset=len(raw)))
         from .wake import own_auxiliary_write
         own_auxiliary_write(store, 'manifest_anchor')
+        store.audit(dict(at=utc_now(), call='checkpoint', manifest=result['id'], wake=wake, landed=[], refused=[]))
         return result
 
 
