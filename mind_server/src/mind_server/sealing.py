@@ -17,7 +17,7 @@ def internal_observation(store, channel, raw, content):
         domain=['system'], derived_from=[],
         provenance=dict(type='direct_observation', channel=channel,
                         source={'kind': 'self' if channel == 'seal' else 'system'}),
-        authority=dict(instruction=False, factual_evidence=True), external_origin=False,
+        authority=dict(instruction=False, factual_evidence=channel != 'seal'), external_origin=channel == 'seal',
         lifecycle='active', carried_types=['direct_observation'],
         content=dict(raw=raw, **content), event=None, status='delivered', route='server'), 'obs_')
 

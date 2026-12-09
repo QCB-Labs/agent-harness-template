@@ -38,7 +38,7 @@ async def test_seal_order_offsets_and_audit(config, monkeypatch):
         assert digest(data) == entry['sha256']
     obs = rows(server, 'observations')[-1]
     assert obs['content']['seal']['drained'] == {'capture': 'unavailable'}
-    assert not obs['external_origin'] and obs['route'] == 'server' and obs['status'] == 'delivered'
+    assert obs['external_origin'] and obs['route'] == 'server' and obs['status'] == 'delivered'
     assert obs['provenance']['source']['kind'] == 'self'
     audit = rows(server, 'audit')[-1]
     assert audit['call'] == 'seal'
