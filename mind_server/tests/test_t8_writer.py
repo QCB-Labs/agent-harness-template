@@ -39,7 +39,7 @@ def test_previous_schema_refused(config):
     store = Store(config)
     path = store.root / 'observations.jsonl'
     store.close()
-    path.write_bytes(path.read_bytes().replace(b'"schema_version":7', b'"schema_version":5'))
+    path.write_bytes(path.read_bytes().replace(b'"schema_version":8', b'"schema_version":5'))
     with pytest.raises(ValueError, match='schema_version'):
         Store(config)
 

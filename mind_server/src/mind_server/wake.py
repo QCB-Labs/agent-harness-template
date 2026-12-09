@@ -52,12 +52,28 @@ def details(store):
     return findings, manifests, dangling, unsealed, integrity
 
 
+def auxiliary(store):
+    def fingerprint(path):
+        try:
+            return digest(path.read_bytes())
+        except FileNotFoundError:
+            return None
+    install = Path(store.config.paths.install)
+    return dict(canaries=fingerprint(install / 'canaries.json'),
+                foundation_pin=fingerprint(install / 'foundation.json'),
+                foundation=fingerprint(Path(store.config.foundation.path)),
+                manifest_anchor=fingerprint(Path(store.config.paths.state) / 'manifest-anchor.json'),
+                blobs={p.name: fingerprint(p) for p in sorted((store.root / 'blobs').glob('*')) if p.is_file()})
+
+
 def acceptance(store, findings, fingerprints):
-    state = Path(store.config.paths.state)
-    for path in sorted(state.glob('accepted-*.json'), reverse=True):
+    for path in sorted(Path(store.config.paths.state).glob('accepted-*.json'), reverse=True):
         try:
             data = json.loads(path.read_bytes())
-            if data['findings'] == findings and data['ledgers'] == fingerprints:
+            if (data['findings'] == findings and data['ledgers'] == fingerprints
+                    and data['auxiliary'] == auxiliary(store)):
+                store.acceptance_record = data
+                store.acceptance_auxiliary = data['auxiliary']
                 return path.name
         except (OSError, ValueError, KeyError, TypeError):
             continue
@@ -65,8 +81,36 @@ def acceptance(store, findings, fingerprints):
 
 
 def accept_findings(store):
-    findings = details(store)[0]
-    return state_file(store, 'accepted', dict(findings=findings, ledgers=snapshot(store, strict=True)))
+    return state_file(store, 'accepted', dict(findings=details(store)[0],
+                       ledgers=snapshot(store, strict=True), auxiliary=auxiliary(store)))
+
+
+def authorized(store, findings=None):
+    if not getattr(store, 'accepted', None):
+        return False
+    data = store.acceptance_record
+    try:
+        for name, entry in data['ledgers'].items():
+            raw = (store.root / (name + '.jsonl')).read_bytes()
+            if len(raw) < entry['offset'] or digest(raw[:entry['offset']]) != entry['sha256']:
+                raise ValueError('Accepted prefix changed')
+        if auxiliary(store) != store.acceptance_auxiliary:
+            raise ValueError('Accepted auxiliary bytes changed')
+        current = check_bytes(store)[0] if findings is None else findings
+        allowed = data['findings']
+        for finding in current:
+            plain = {k: v for k, v in finding.items() if k not in ('status', 'accepted')}
+            if plain not in allowed:
+                raise ValueError('New finding')
+    except (OSError, ValueError, KeyError):
+        store.accepted = None
+        return False
+    return True
+
+
+def own_auxiliary_write(store, key):
+    if getattr(store, 'accepted', None):
+        store.acceptance_auxiliary = dict(store.acceptance_auxiliary, **{key: auxiliary(store)[key]})
 
 
 def check(store):
@@ -86,12 +130,7 @@ def check(store):
             if finding not in findings:
                 findings.insert(0, finding)
                 integrity = True
-        accepted = acceptance(store, findings, store.startup_snapshot)
-        if snapshot(store) != store.post_startup_snapshot:
-            accepted = None
-        # Changes since startup also invalidate an operator's accepted byte snapshot.
-        # Expected startup writes are known; compare the pre-write snapshot at startup,
-        # and require the actual prefix verification to have the same findings.
+        accepted = store.accepted if authorized(store, findings) else None
         landed = []
         if not integrity or accepted:
             if accepted:
@@ -117,5 +156,5 @@ def check(store):
         landed.append(observation['id'])
         store.wake_check = result
         store.check_landed = landed
-        store.accepted = accepted or (manifests[-1].get('accepted') if manifests else None)
+        store.accepted = accepted
         return result

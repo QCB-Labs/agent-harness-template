@@ -65,6 +65,8 @@ def write_observation(store, *, channel, source, raw=None, bytes_ref=None, domai
             except FileExistsError:
                 if path.read_bytes() != data:
                     raise Refused('invalid_blob', 'Existing blob has different bytes.')
+            from .wake import own_auxiliary_write
+            own_auxiliary_write(store, 'blobs')
             content = {'bytes_ref': {'sha256': digest, 'path': 'blobs/' + digest}}
     else:
         try:

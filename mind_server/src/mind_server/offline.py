@@ -26,7 +26,7 @@ def scan(config):
         try:
             raw = path.read_bytes()
             header = json.loads(raw.splitlines()[0])
-            if (header.get('kind') != 'ledger_header' or header.get('schema_version') != 7
+            if (header.get('kind') != 'ledger_header' or header.get('schema_version') != 8
                     or header.get('ledger') != name):
                 raise ValueError('Invalid header')
             records.extend(ledger_rows(path, raw))

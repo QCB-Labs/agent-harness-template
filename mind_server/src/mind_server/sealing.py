@@ -63,7 +63,8 @@ def seal_observation(store, manifest, drained, recovered=False):
 def seal(store, keep, learned, not_owed, checked=None, emergency=False, landed=None):
     landed = [] if landed is None else landed
     with store.lock:
-        if store.integrity_failed or (store.integrity_findings and not getattr(store, 'accepted', None)):
+        from .wake import authorized
+        if store.integrity_failed or (store.integrity_findings and not authorized(store)):
             raise Refused('integrity_failed', 'Repair the ledgers before sealing.')
         if any(m['wake'] == store.config.session.wake for m in manifests(store)):
             raise Refused('already_sealed', 'A manifest already seals this wake.')
