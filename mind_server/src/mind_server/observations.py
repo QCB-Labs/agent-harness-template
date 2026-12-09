@@ -33,7 +33,7 @@ def _ingest(store, *, key, channel, source, event, status, route, raw=None, byte
 
 
 
-def write_observation(store, *, channel, source, raw=None, bytes_ref=None, domain=None,
+def _write_observation(store, *, channel, source, raw=None, bytes_ref=None, domain=None,
                       event=None, status='delivered', route='model', cards=None, capture_fields=None):
     if not getattr(store, 'starting', False):
         store.guard()
@@ -58,15 +58,7 @@ def write_observation(store, *, channel, source, raw=None, bytes_ref=None, domai
         else:
             digest = hashlib.sha256(data).hexdigest()
             path = store.resolve_blob('blobs/' + digest)
-            path.parent.mkdir(parents=True, exist_ok=True)
-            try:
-                with path.open('xb') as stream:
-                    stream.write(data)
-                    stream.flush()
-                    os.fsync(stream.fileno())
-            except FileExistsError:
-                if path.read_bytes() != data:
-                    raise Refused('invalid_blob', 'Existing blob has different bytes.')
+            publish_blob(store, path, data)
             from .wake import own_auxiliary_write
             own_auxiliary_write(store, 'blobs')
             content = {'bytes_ref': {'sha256': digest, 'path': 'blobs/' + digest}}
@@ -136,3 +128,40 @@ def audit_capture(store, event, result, landed, before, input_body):
     store.audit(dict(at=utc_now(), call='/ingest', input=input_body, output=result, landed=landed,
                      refused=[], late=late,
                      late_confirmation=result['outcome']=='status' and before.get(result['id'])=='unconfirmed'))
+
+
+def publish_blob(store, path, data):
+    """Publish a fully synced inode exclusively; preserve corrupt final files."""
+    import tempfile
+    import secrets
+    from pathlib import Path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as stream:
+            temporary = Path(stream.name)
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        with store.lock:
+            while True:
+                try:
+                    os.link(temporary, path)
+                    break
+                except FileExistsError:
+                    if hashlib.sha256(path.read_bytes()).hexdigest() == path.name:
+                        break
+                    archive = Path(store.config.paths.state) / 'torn-blobs'
+                    archive.mkdir(parents=True, exist_ok=True)
+                    target = archive / (path.name + '-' + utc_now().replace(':','-') + '-' + secrets.token_hex(8) + '.bin')
+                    # Exclusive link preserves every old fragment before unlinking.
+                    os.link(path, target)
+                    path.unlink()
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
+def write_observation(store, **kwargs):
+    with store.lock:
+        return _write_observation(store, **kwargs)

@@ -545,3 +545,6 @@ Final-review regression: `test_t13_restore.py::test_restore_refusals[accepted-cl
 
 ## Brief 73 — fix 6
 - Both test_live_integrity_soft_gate and test_preseal_reverifies_without_whoami failed before the unified gate (fail6.txt); passed after. Existing tests now enforce global degradation, hard-mode refusal and audit-only soft reads.
+
+## Brief 73 — fix 7
+- test_partial_final_blob_retry_is_atomic failed on a partial final blob (fail7.txt); passed after exclusive publication and quarantine (pass7).
