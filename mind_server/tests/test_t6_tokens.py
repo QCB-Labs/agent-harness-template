@@ -36,8 +36,10 @@ def test_damaged_scan(config, damage):
         path.unlink()
     a = s.recall('nothing')
     assert a['degraded'] and 'observations' in a['failed'] and 'null_token' not in a
-    assert s.recall('nothing', ledgers=['beliefs'])['null_token']
-    assert s.store.append('threads', dict(kind='thread'), 'thr_')['id']
+    assert 'null_token' not in s.recall('nothing', ledgers=['beliefs'])
+    from mind_server.store import Refused
+    with pytest.raises(Refused, match='Repair'):
+        s.store.append('threads', dict(kind='thread'), 'thr_')
     if damage == 'line':
         path.write_bytes(b'[]\n'+data.splitlines(keepends=True)[1])
         a = s.recall('nothing')
@@ -103,4 +105,4 @@ def test_l3_off_and_io_failure(config, monkeypatch):
     assert a['degraded'] and a['failed'] == ['beliefs'] and 'null_token' not in a
     config.layers.L3 = False
     a = s.recall('nothing')
-    assert 'degraded' not in a and 'failed' not in a and 'null_token' not in a
+    assert a['degraded'] and 'null_token' not in a

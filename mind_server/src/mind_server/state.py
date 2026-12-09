@@ -72,6 +72,9 @@ def read_state(store):
                 links.append(record)
             if 'id' in record:
                 records[record['id']] = record
+    if failed:
+        from .wake import refresh
+        refresh(store)
     store.failed_ledgers = failed
     store.ledger_records = by_ledger
     return fold(records), links

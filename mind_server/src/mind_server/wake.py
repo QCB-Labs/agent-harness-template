@@ -113,48 +113,80 @@ def own_auxiliary_write(store, key):
         store.acceptance_auxiliary = dict(store.acceptance_auxiliary, **{key: auxiliary(store)[key]})
 
 
+def refresh(store):
+    from .integrity import required_findings
+    findings, manifests = check_bytes(store)
+    store.manifests = manifests
+    required = required_findings(store)
+    findings.extend(required)
+    if required:
+        store.integrity_failed = True
+    try:
+        for path in store.root.glob('*.jsonl'):
+            list(ledger_rows(path))
+    except (ValueError, OSError):
+        findings.append(dict(kind='parse_failure', reason='Ledger parsing failed'))
+        store.integrity_failed = True
+    from .canaries import registry, verify
+    if store.config.layers.L3:
+        try:
+            for name in registry(store):
+                if name not in ('audit', 'manifests'):
+                    try:
+                        verify(store, store.root / (name + '.jsonl'))
+                    except (OSError, ValueError, KeyError):
+                        findings.append(dict(kind='canary_failed', ledger=name))
+        except (OSError, ValueError):
+            findings.append(dict(kind='canaries'))
+    foundation = view(store)
+    if foundation['error']:
+        findings.append(dict(kind='foundation', reason=foundation['error'],
+                             sha256=foundation['sha256'], path=store.config.foundation.path))
+    if getattr(store, 'accepted', None) and not authorized(store, findings):
+        store.accepted = None
+    store.integrity_findings = findings
+    return findings
+
+
+def soft(store):
+    return bool(store.integrity_findings) and not authorized(store)
+
+
 def check(store):
-    if hasattr(store, 'wake_check'):
-        return store.wake_check
-    if store.integrity_failed:
-        store.wake_check = dict(wake=store.config.session.wake,
-                                findings=store.integrity_findings, passed=False)
-        return store.wake_check
-    from .sealing import checkpoint, seal_observation, drain, internal_observation
     with store.lock:
+        refresh(store)
+        if store.integrity_failed:
+            from .integrity import state_file
+            result = dict(wake=store.config.session.wake, findings=store.integrity_findings, passed=False)
+            state_file(store, 'integrity', result)
+            return result
         if hasattr(store, 'wake_check'):
-            return store.wake_check
+            result = dict(store.wake_check)
+            if store.integrity_findings:
+                result.update(findings=store.integrity_findings, passed=False)
+            return result
+        from .sealing import checkpoint, seal_observation, drain, internal_observation
         findings, manifests, dangling, unsealed, integrity = details(store)
-        # Preserve what was found before startup could create or repair anything.
-        for finding in reversed(store.integrity_findings):
-            if finding not in findings:
-                findings.insert(0, finding)
-                integrity = True
         accepted = store.accepted if authorized(store, findings) else None
         landed = []
-        if not integrity or accepted:
+        if not soft(store):
             if accepted:
                 from .state import recover
                 recover(store)
             for manifest in dangling:
-                observation = seal_observation(store, manifest, manifest.get('drained', {'capture': 'unavailable'}), recovered=True)
+                observation = seal_observation(store, manifest, manifest.get('drained', {'capture':'unavailable'}), recovered=True)
                 landed.append(observation['id'])
             for wake in unsealed:
                 drained = drain(store, wake)
-                closing = dict(learned='Recovered after an unsealed wake.', not_owed='Unknown after interruption.',
-                               checked=None, kept=[], emergency=True)
+                closing = dict(learned='Recovered after an unsealed wake.', not_owed='Unknown after interruption.', checked=None, kept=[], emergency=True)
                 manifest = checkpoint(store, wake, closing, accepted=accepted, drained=drained)
                 landed.append(manifest['id'])
-                observation = seal_observation(store, manifest, drained, recovered=True)
-                landed.append(observation['id'])
+                landed.append(seal_observation(store, manifest, drained, recovered=True)['id'])
         if accepted:
             findings = [dict(f, status='accepted', accepted=accepted) for f in findings]
         result = dict(wake=store.config.session.wake, findings=findings, passed=not findings)
-        observation = internal_observation(store, 'wake_check',
-                                          '\n'.join(json.dumps(f, sort_keys=True) for f in findings) or 'Wake check passed.',
-                                          dict(check=result))
-        landed.append(observation['id'])
-        store.wake_check = result
-        store.check_landed = landed
-        store.accepted = accepted
+        if not soft(store):
+            landed.append(internal_observation(store, 'wake_check',
+                          '\n'.join(json.dumps(f, sort_keys=True) for f in findings) or 'Wake check passed.', dict(check=result))['id'])
+        store.wake_check, store.check_landed = result, landed
         return result

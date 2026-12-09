@@ -32,6 +32,8 @@ def checkpoint(store, wake, closing, accepted=None, drained=None):
     from .canaries import registry
     from .foundation import view
     with store.lock:
+        if not getattr(store, 'starting', False):
+            store.guard()
         path = store.ledger('manifests')
         lines = path.read_bytes().splitlines(keepends=True)
         previous = digest(lines[-1]) if len(lines) > 1 else None
@@ -70,6 +72,7 @@ def seal_observation(store, manifest, drained, recovered=False):
 def seal(store, keep, learned, not_owed, checked=None, emergency=False, landed=None):
     landed = [] if landed is None else landed
     with store.lock:
+        store.guard()
         from .wake import authorized
         if store.integrity_failed or (store.integrity_findings and not authorized(store)):
             raise Refused('integrity_failed', 'Repair the ledgers before sealing.')

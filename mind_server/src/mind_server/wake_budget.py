@@ -124,8 +124,10 @@ def budgeted(mode):
                 data = read_budget(store)
                 answer = fn(store, *args, **kwargs)
                 answer, count = pack(store, answer, mode, data)
-                write_budget(store, dict(wake=data['wake'], bytes_spent=data['bytes_spent']+answer['bytes'],
-                                         records_returned=data['records_returned']+count))
+                from .wake import soft
+                if not soft(store):
+                    write_budget(store, dict(wake=data['wake'], bytes_spent=data['bytes_spent']+answer['bytes'],
+                                             records_returned=data['records_returned']+count))
                 return answer
         return call
     return decorate

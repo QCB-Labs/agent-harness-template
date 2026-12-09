@@ -172,6 +172,9 @@ class MindServer(FastMCP):
         return serialize(self.foundation())
 
     def _integrity_resource(self, name, reader):
+        from .wake import refresh
+        with self.store.lock:
+            refresh(self.store)
         if self.store.integrity_failed:
             return dict(refused=True, failed_check='integrity_failed')
         from .wake_budget import read_budget, write_budget, spent
@@ -184,7 +187,9 @@ class MindServer(FastMCP):
                 result = measure(reader(), remaining, None)
                 if result['bytes'] > min(self.config.limits.answer_bytes, remaining):
                     raise spent(self.store, data)
-                write_budget(self.store, dict(data, bytes_spent=data['bytes_spent'] + result['bytes']))
+                from .wake import soft
+                if not soft(self.store):
+                    write_budget(self.store, dict(data, bytes_spent=data['bytes_spent'] + result['bytes']))
             except Refused as error:
                 result, identifier = self.store.refusal(name, error)
                 refused.append(identifier)
@@ -200,6 +205,9 @@ class MindServer(FastMCP):
         return serialize(self.open_commitments())
 
     def _open_resource(self, kind):
+        from .wake import refresh
+        with self.store.lock:
+            refresh(self.store)
         if self.store.integrity_failed:
             return dict(refused=True, failed_check='integrity_failed')
         from .resources import open_records
@@ -208,8 +216,12 @@ class MindServer(FastMCP):
         try:
             result = open_records(self.store, kind)
         except Refused as error:
-            result, identifier = self.store.refusal(name, error)
-            refused.append(identifier)
+            from .wake import soft
+            if soft(self.store):
+                result = dict(refused=True, failed_check=error.check, reason=error.reason)
+            else:
+                result, identifier = self.store.refusal(name, error)
+                refused.append(identifier)
         self.store.audit(dict(at=utc_now(), call=name, input={}, output=result, landed=[], refused=refused))
         return result
 
@@ -218,12 +230,19 @@ class MindServer(FastMCP):
             import asyncio
             while self.capture_pending:
                 await asyncio.gather(*tuple(self.capture_pending))
+        from .wake import refresh, soft
+        with self.store.lock:
+            refresh(self.store)
         if self.store.integrity_failed:
             if name == 'whoami':
                 return self.whoami()
             return dict(refused=True, failed_check='integrity_failed',
                         reason='Ledger parsing failed; operator repair required.',
                         what_would_pass='Repair or restore the ledgers and restart.')
+        if soft(self.store) and name in ('observe','propose','link','resolve','thread_close','commitment_close','seal'):
+            result = dict(refused=True, failed_check='integrity_failed', reason='Repair integrity findings first.')
+            self.store.audit(dict(at=utc_now(), call=name, input=arguments, output=result, landed=[], refused=[]))
+            return result
         tools = {tool.name: tool for tool in await self.list_tools()}
         landed, refused = [], []
         try:
@@ -256,8 +275,12 @@ class MindServer(FastMCP):
             result, identifier = self.store.refusal(name, Refused('schema', error.message))
             refused.append(identifier)
         except Refused as error:
-            result, identifier = self.store.refusal(name, error)
-            refused.append(identifier)
+            from .wake import soft
+            if soft(self.store):
+                result = dict(refused=True, failed_check=error.check, reason=error.reason)
+            else:
+                result, identifier = self.store.refusal(name, error)
+                refused.append(identifier)
         self.store.audit({'at': utc_now(), 'call': name, 'input': arguments,
                           'output': result, 'landed': landed, 'refused': refused})
         return result

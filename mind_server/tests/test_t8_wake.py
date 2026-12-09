@@ -163,7 +163,7 @@ def test_findings_order_and_cached_check(config):
     assert kinds.index('prefix_hash') < kinds.index('foundation') < kinds.index('missing_seal') < kinds.index('recovery_blocked')
     Path(config.foundation.path).unlink()
     again = server.whoami()
-    assert again['findings'] == result['findings']
+    assert any(f.get('reason') == 'foundation_unreadable' for f in again['findings'])
     server.store.close()
 
 

@@ -63,7 +63,10 @@ async def test_blob_damage(config, monkeypatch, damage):
         path.rename(path.with_name(hashlib.sha256(b'\xff').hexdigest()))
     a = await s.call_tool('read_blob', dict(observation_id=identifier))
     assert a['failed_check'] == ('blob_missing' if damage in ('missing', 'unreadable') else 'blob_damaged')
-    assert s.recall(a['failed_check'], ledgers=['refusals'])['space']['matched'] == 1
+    answer = s.recall(a['failed_check'], ledgers=['refusals'])
+    assert answer['space']['matched'] == (1 if damage == 'invalid_utf8' else 0)
+    if damage != 'invalid_utf8':
+        assert answer['degraded']
 
 
 @pytest.mark.asyncio

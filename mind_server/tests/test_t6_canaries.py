@@ -49,7 +49,8 @@ def test_missing_registered(config):
     store = Store(config)
     read_state(store)
     assert not path.exists() and 'observations' in store.failed_ledgers
-    with pytest.raises(OSError):
+    from mind_server.store import Refused
+    with pytest.raises(Refused, match='Repair'):
         store.append('observations', dict(kind='observation'), 'obs_')
     assert not path.exists()
 

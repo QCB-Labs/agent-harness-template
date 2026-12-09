@@ -70,11 +70,13 @@ class Store:
             self.integrity_findings.append(dict(kind='parse_failure', reason=str(error)))
         if self.integrity_failed:
             state_file(self, 'integrity', dict(findings=self.integrity_findings, passed=False))
+            self.starting = False
             return
         from .foundation import initialize as initialize_foundation
         initialize_foundation(self)
         from .canaries import initialize
-        initialize(self)
+        if not self.integrity_findings or self.accepted:
+            initialize(self)
         for name in ('tokens', 'links', 'events'):
             if name not in self.expected_ledgers or (self.root / (name + '.jsonl')).exists():
                 self.ledger(name)
@@ -122,8 +124,16 @@ class Store:
                                'ledger': name, 'created_at': utc_now()})
         return path
 
+    def guard(self):
+        from .wake import refresh, soft
+        refresh(self)
+        if self.integrity_failed or soft(self):
+            raise Refused('integrity_failed', 'Repair the ledgers before writing.')
+
     def append(self, ledger, record, prefix, max_bytes=None):
         with self.lock:
+            if not getattr(self, 'starting', False) and ledger != 'refusals':
+                self.guard()
             identifier = record_id(record, prefix)
             if max_bytes is not None:
                 from .budgets import size
@@ -146,6 +156,8 @@ class Store:
 
     def audit(self, entry):
         with self.lock:
+            if self.integrity_failed:
+                raise Refused('integrity_failed', 'No ledger writes in hard integrity mode.')
             from .auth import identity
             context = identity.get()
             append_json(self.ledger('audit'), dict(entry, **(context or {})))
@@ -153,6 +165,9 @@ class Store:
     def refusal(self, call, failure):
         output = {'refused': True, 'failed_check': failure.check,
                   'reason': failure.reason, 'what_would_pass': failure.what}
+        from .wake import soft
+        if soft(self):
+            return output, None
         record = self.append('refusals', {'kind': 'refusal', 'at': utc_now(),
                              'author': self.config.session.model_dump(),
                              'content': {'call': call, **{k: v for k, v in output.items() if k != 'refused'}}}, 'ref_')

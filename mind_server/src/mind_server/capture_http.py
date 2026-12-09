@@ -59,7 +59,9 @@ def register(store, key, body):
     return {'wake': wake.wake, 'conversation': wake.conversation}
 
 def blocked(store):
-    return store.integrity_failed or (any(f.get('status') != 'accepted' for f in store.integrity_findings) and not getattr(store, 'accepted', None))
+    from .wake import refresh, soft
+    refresh(store)
+    return store.integrity_failed or soft(store)
 
 def install(server):
     import asyncio
@@ -80,6 +82,8 @@ def install(server):
                     if key is None:
                         server.sessions.audit_refusal('unauthenticated')
                         return JSONResponse({'failed_check': 'unauthenticated'}, status_code=401)
+                    if blocked(store):
+                        return JSONResponse({'failed_check':'integrity_failed'}, status_code=503)
                 pending = asyncio.get_running_loop().create_future()
                 server.capture_pending.add(pending)
                 try:
@@ -87,6 +91,11 @@ def install(server):
                         body = await request.json()
                     except ValueError:
                         with store.lock:
+                            if authenticate(store, request.headers.get('authorization')) != key:
+                                server.sessions.audit_refusal('unauthenticated')
+                                return JSONResponse({'failed_check':'unauthenticated'}, status_code=401)
+                            if blocked(store):
+                                return JSONResponse({'failed_check':'integrity_failed'}, status_code=503)
                             return refusal(store, path, Refused('schema', 'Invalid JSON.'), None)
                     with store.lock:
                         if authenticate(store, request.headers.get('authorization')) != key:

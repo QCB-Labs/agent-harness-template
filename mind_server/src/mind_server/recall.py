@@ -66,9 +66,13 @@ def recall(store, query, ledgers=None, kinds=None, since=None, include_supersede
         answer = dict(space=dict(ledgers=on, off=off, kinds=kinds, since=since, include_superseded=include_superseded, until=utc_now(),
                                scanned=len(candidates), matched=len(matched)),
                     records=matched[:limit], left_out=max(0, len(matched)-limit))
+        from .wake import soft
+        if soft(store):
+            answer.update(degraded=True, failed=sorted(store.failed_ledgers))
         if store.config.layers.L3:
             failed = sorted(set(store.failed_ledgers) & (set(on) | {'links', 'events'}))
-            if failed:
+            from .wake import soft
+            if failed or soft(store):
                 answer.update(degraded=True, failed=failed)
             elif not matched:
                 from .tokens import mint

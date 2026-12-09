@@ -35,6 +35,8 @@ def _ingest(store, *, key, channel, source, event, status, route, raw=None, byte
 
 def write_observation(store, *, channel, source, raw=None, bytes_ref=None, domain=None,
                       event=None, status='delivered', route='model', cards=None, capture_fields=None):
+    if not getattr(store, 'starting', False):
+        store.guard()
     config = store.config
     if not config.layers.L1:
         raise Refused('layer_disabled', 'Observation writes are disabled.', 'Ask the operator to enable observation writes.')
