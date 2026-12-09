@@ -105,19 +105,19 @@ individual evidence: SCRATCH/mutation-<group>.log. Source bytes are restored
 in finally blocks. No production or test subprocess inherits server stdin;
 the runner supplies stdin=DEVNULL.
 
-test_recall_filters: search — 1 failed.
-test_write_size: write — 1 failed.
-test_startup_byte_rules[answer_bytes-19999]: startup-answer — 1 failed.
-test_startup_byte_rules[wake_bytes-19999]: startup-wake — 1 failed.
-test_recall_bytes_labels_and_blobs: labels — 1 failed.
-test_shared_wake_and_transport: shared — 1 failed.
-test_little_left_and_record_count: records — 1 failed.
-test_resource_refusal_and_unreadable: resource — 1 failed.
-test_restart_and_new_wake: restart — 1 failed.
-test_budget_write_failure: write-failure — 1 failed.
-test_inspect_caps: inspect — 1 failed.
-test_budget_lock: lock — 1 failed.
-test_byte_fixed_point_boundaries: fixedpoint — 1 failed.
+test_recall_filters: search â€” 1 failed.
+test_write_size: write â€” 1 failed.
+test_startup_byte_rules[answer_bytes-19999]: startup-answer â€” 1 failed.
+test_startup_byte_rules[wake_bytes-19999]: startup-wake â€” 1 failed.
+test_recall_bytes_labels_and_blobs: labels â€” 1 failed.
+test_shared_wake_and_transport: shared â€” 1 failed.
+test_little_left_and_record_count: records â€” 1 failed.
+test_resource_refusal_and_unreadable: resource â€” 1 failed.
+test_restart_and_new_wake: restart â€” 1 failed.
+test_budget_write_failure: write-failure â€” 1 failed.
+test_inspect_caps: inspect â€” 1 failed.
+test_budget_lock: lock â€” 1 failed.
+test_byte_fixed_point_boundaries: fixedpoint â€” 1 failed.
 
 The lock mutation removes the wake transaction lock; the test checks ownership
 at allowance read, packing and accounting write, as well as concurrent totals.
@@ -505,46 +505,51 @@ These are call/assertion failures, with no collection or setup errors. Earlier
 pre-feature runs also observed 4 operator, 5 backup and 5 restore failures.
 The full isolated proofs include the lock refusals and the two later cases.
 
-- `test_t13_operators.py::test_check_clean_tamper_purity` — proof-operators.xml
-- `test_t13_operators.py::test_unsealed_and_open` — proof-operators.xml
-- `test_t13_operators.py::test_gaps_and_status` — proof-operators.xml
-- `test_t13_operators.py::test_locked[check]` — proof-operators.xml
-- `test_t13_operators.py::test_locked[gaps]` — proof-operators.xml
-- `test_t13_operators.py::test_locked[status]` — proof-operators.xml
-- `test_t13_operators.py::test_gaps_figures_and_since` — proof-operators.xml
-- `test_t13_backup.py::test_backup_layout_verify` — proof-backup.xml
-- `test_t13_backup.py::test_backup_overlap[ledgers]` — proof-backup.xml
-- `test_t13_backup.py::test_backup_overlap[install]` — proof-backup.xml
-- `test_t13_backup.py::test_backup_overlap[state]` — proof-backup.xml
-- `test_t13_backup.py::test_backup_damage_and_interruption` — proof-backup.xml
-- `test_t13_backup.py::test_backup_locked[backup]` — proof-backup.xml
-- `test_t13_backup.py::test_backup_locked[verify-backup]` — proof-backup.xml
-- `test_t13_restore.py::test_restore_equivalent` — proof-restore.xml
-- `test_t13_restore.py::test_restore_refusals[nonempty]` — proof-restore.xml
-- `test_t13_restore.py::test_restore_refusals[overlap]` — proof-restore.xml
-- `test_t13_restore.py::test_restore_refusals[damaged]` — proof-restore.xml
-- `test_t13_restore.py::test_restore_refusals[accepted]` — proof-restore.xml
-- `test_t13_restore.py::test_restore_locked` — proof-restore.xml
+- `test_t13_operators.py::test_check_clean_tamper_purity` â€” proof-operators.xml
+- `test_t13_operators.py::test_unsealed_and_open` â€” proof-operators.xml
+- `test_t13_operators.py::test_gaps_and_status` â€” proof-operators.xml
+- `test_t13_operators.py::test_locked[check]` â€” proof-operators.xml
+- `test_t13_operators.py::test_locked[gaps]` â€” proof-operators.xml
+- `test_t13_operators.py::test_locked[status]` â€” proof-operators.xml
+- `test_t13_operators.py::test_gaps_figures_and_since` â€” proof-operators.xml
+- `test_t13_backup.py::test_backup_layout_verify` â€” proof-backup.xml
+- `test_t13_backup.py::test_backup_overlap[ledgers]` â€” proof-backup.xml
+- `test_t13_backup.py::test_backup_overlap[install]` â€” proof-backup.xml
+- `test_t13_backup.py::test_backup_overlap[state]` â€” proof-backup.xml
+- `test_t13_backup.py::test_backup_damage_and_interruption` â€” proof-backup.xml
+- `test_t13_backup.py::test_backup_locked[backup]` â€” proof-backup.xml
+- `test_t13_backup.py::test_backup_locked[verify-backup]` â€” proof-backup.xml
+- `test_t13_restore.py::test_restore_equivalent` â€” proof-restore.xml
+- `test_t13_restore.py::test_restore_refusals[nonempty]` â€” proof-restore.xml
+- `test_t13_restore.py::test_restore_refusals[overlap]` â€” proof-restore.xml
+- `test_t13_restore.py::test_restore_refusals[damaged]` â€” proof-restore.xml
+- `test_t13_restore.py::test_restore_refusals[accepted]` â€” proof-restore.xml
+- `test_t13_restore.py::test_restore_locked` â€” proof-restore.xml
 
 Final-review regression: `test_t13_restore.py::test_restore_refusals[accepted-clean]` failed before recording/enforcing the explicit acceptance flag (red-flag.xml). Total new instances: 21.
 
-## Brief 73 — fix 1
+## Brief 73 â€” fix 1
 - test_acceptance_not_inherited, test_accepted_start_can_append_then_seal, test_acceptance_covers_auxiliary_bytes: all failed against original code (SCRATCH/fail1.txt), then passed (SCRATCH/pass1.txt, 25 tests).
 
-## Brief 73 — fix 2
+## Brief 73 â€” fix 2
 - All six test_manifest_anchor_detects_damage and test_manifest_anchor_crash_repair_once cases failed before implementation (fail2.txt); 31 focused tests passed after (pass2.txt).
 
-## Brief 73 — fix 3
+## Brief 73 â€” fix 3
 - All 12 test_review73_auth cases fail with deliberately broken login implementations: accepting all opens (fail3a.txt, 10 failed), and rejecting failure-mode logins (fail3b.txt, 3 failed). The unmutated handshake suite passes (pass3.txt, 12 passed).
 
-## Brief 73 — fix 4
+## Brief 73 â€” fix 4
 - test_seal_words_external_through_percept failed before changing seal provenance (fail4.txt), then passed, including the derived belief's external origin. Existing seal expectations now assert external text.
 
-## Brief 73 — fix 5
+## Brief 73 â€” fix 5
 - test_missing_and_corrupt_blobs_checked_everywhere failed before blob verification (fail5.txt), then passed (pass5).
 
-## Brief 73 — fix 6
+## Brief 73 â€” fix 6
 - Both test_live_integrity_soft_gate and test_preseal_reverifies_without_whoami failed before the unified gate (fail6.txt); passed after. Existing tests now enforce global degradation, hard-mode refusal and audit-only soft reads.
 
-## Brief 73 — fix 7
+## Brief 73 â€” fix 7
 - test_partial_final_blob_retry_is_atomic failed on a partial final blob (fail7.txt); passed after exclusive publication and quarantine (pass7).
+
+## Brief 73 â€” fix 8
+- Both test_writer_failure_latches_and_restart_syncs cases failed without a latch (fail8.txt), then passed with observation/audit fsync injection (pass8c).
+
+Supplementary startup regression: exact accepted prefix damage plus a permitted first-anchor crash failed before the startup acceptance-view correction (SCRATCH/combined-before.txt), then passed (SCRATCH/combined-after.txt). This probe is SCRATCH-only and adds no pytest instance.

@@ -61,7 +61,7 @@ def register(store, key, body):
 def blocked(store):
     from .wake import refresh, soft
     refresh(store)
-    return store.integrity_failed or soft(store)
+    return getattr(store, 'unhealthy', False) or store.integrity_failed or soft(store)
 
 def install(server):
     import asyncio
@@ -83,7 +83,7 @@ def install(server):
                         server.sessions.audit_refusal('unauthenticated')
                         return JSONResponse({'failed_check': 'unauthenticated'}, status_code=401)
                     if blocked(store):
-                        return JSONResponse({'failed_check':'integrity_failed'}, status_code=503)
+                        return JSONResponse({'failed_check':'writer_unhealthy' if getattr(store,'unhealthy',False) else 'integrity_failed'}, status_code=503)
                 pending = asyncio.get_running_loop().create_future()
                 server.capture_pending.add(pending)
                 try:
@@ -95,14 +95,14 @@ def install(server):
                                 server.sessions.audit_refusal('unauthenticated')
                                 return JSONResponse({'failed_check':'unauthenticated'}, status_code=401)
                             if blocked(store):
-                                return JSONResponse({'failed_check':'integrity_failed'}, status_code=503)
+                                return JSONResponse({'failed_check':'writer_unhealthy' if getattr(store,'unhealthy',False) else 'integrity_failed'}, status_code=503)
                             return refusal(store, path, Refused('schema', 'Invalid JSON.'), None)
                     with store.lock:
                         if authenticate(store, request.headers.get('authorization')) != key:
                             server.sessions.audit_refusal('unauthenticated')
                             return JSONResponse({'failed_check': 'unauthenticated'}, status_code=401)
                         if blocked(store):
-                            return JSONResponse({'failed_check': 'integrity_failed'}, status_code=503)
+                            return JSONResponse({'failed_check': 'writer_unhealthy' if store.unhealthy else 'integrity_failed'}, status_code=503)
                         if not isinstance(body, dict) or 'key' in body:
                             return refusal(store, path, Refused('schema', 'Expected an object without key.'), None)
                         if path == '/ingest':
@@ -121,6 +121,10 @@ def install(server):
                             return refusal(store, path, error, body)
                         store.audit(dict(at=utc_now(), call=path, input=body, output=result, landed=[], refused=[]))
                         return JSONResponse(result)
+                except OSError:
+                    if getattr(store, 'unhealthy', False):
+                        return JSONResponse({'failed_check':'writer_unhealthy'}, status_code=503)
+                    raise
                 finally:
                     server.capture_pending.discard(pending)
                     if not pending.done():

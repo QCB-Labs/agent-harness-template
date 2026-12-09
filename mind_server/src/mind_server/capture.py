@@ -61,6 +61,7 @@ def change_status(store, row, status, route, by=None):
     return result
 
 def capture(store, *, channel, source, event, status, route, raw, bytes_ref, cards, step):
+    store.guard()
     from .observations import write_observation, BytesRef
     rebuild(store)
     if status == 'missing_result':

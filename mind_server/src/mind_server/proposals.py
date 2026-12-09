@@ -26,6 +26,7 @@ def ref_id(ref):
 
 
 def propose(store, kind, record):
+    store.guard()
     if not store.config.layers.L2:
         raise Refused('layer_disabled', 'Proposal writes are disabled.')
     if kind not in KINDS:

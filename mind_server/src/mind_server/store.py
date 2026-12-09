@@ -33,6 +33,9 @@ class Store:
         from .writer import WriterLock
         self.writer = WriterLock(self.root)
         self.lock = RLock()
+        self.unhealthy = False
+        from .server_io import owners
+        owners[str(self.root)] = self
         try:
             self._initialize()
         except BaseException:
@@ -48,7 +51,12 @@ class Store:
         self.integrity_failed = False
         from .wake import snapshot, details, acceptance
         self.startup_snapshot = snapshot(self)
-        self.accepted = acceptance(self, details(self)[0], self.startup_snapshot)
+        # Match the offline acceptance view before any permitted crash repair.
+        self.starting = False
+        try:
+            self.accepted = acceptance(self, details(self)[0], self.startup_snapshot)
+        finally:
+            self.starting = True
         from .integrity import required_findings
         required = required_findings(self)
         if required:
@@ -87,13 +95,38 @@ class Store:
         if not self.integrity_findings:
             recover_resolutions(self)
         rebuild(self)
-        if self.anchor_repair is not None and not self.integrity_findings:
+        if self.anchor_repair is not None and (not self.integrity_findings or self.accepted):
             from .integrity import atomic
             atomic(Path(self.config.paths.state) / 'manifest-anchor.json', self.anchor_repair)
             from .wake import own_auxiliary_write
             own_auxiliary_write(self, 'manifest_anchor')
             self.audit(dict(at=utc_now(), call='repair_manifest_anchor', anchor=self.anchor_repair))
         self.starting = False
+
+    def latch(self):
+        self.unhealthy = True
+        try:
+            from .integrity import atomic
+            atomic(Path(self.config.paths.state) / 'unhealthy.json', dict(at=utc_now(), writer_healthy=False))
+        except Exception:
+            pass
+
+    def durability_barrier(self):
+        import os
+        from .wake import soft
+        if self.integrity_failed or soft(self):
+            if (Path(self.config.paths.state) / 'unhealthy.json').exists():
+                self.unhealthy = True
+            return
+        try:
+            for path in self.root.glob('*.jsonl'):
+                with path.open('ab') as stream:
+                    stream.flush()
+                    os.fsync(stream.fileno())
+        except Exception:
+            self.latch()
+            raise
+        (Path(self.config.paths.state) / 'unhealthy.json').unlink(missing_ok=True)
 
     def close(self):
         self.writer.close()
@@ -125,6 +158,8 @@ class Store:
         return path
 
     def guard(self):
+        if self.unhealthy:
+            raise Refused('writer_unhealthy', 'Restart after durable recovery before writing.')
         from .wake import refresh, soft
         refresh(self)
         if self.integrity_failed or soft(self):

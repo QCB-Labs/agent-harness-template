@@ -89,6 +89,8 @@ def _write_observation(store, *, channel, source, raw=None, bytes_ref=None, doma
 
 def ingest(store, *, key, channel, source, event, status, route, raw=None, bytes_ref=None, cards=None, step=None):
     with store.lock:
+        if getattr(store, 'unhealthy', False):
+            raise Refused('writer_unhealthy', 'Restart after durable recovery before writing.')
         from .capture_http import blocked
         if blocked(store):
             raise Refused('integrity_failed', 'Repair integrity findings first.')

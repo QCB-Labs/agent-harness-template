@@ -80,7 +80,7 @@ def status(config):
     except Refused as error:
         budget = dict(refused=True, failed_check=error.check, reason=error.reason)
     latest = manifests[-1] if manifests else {}
-    return dict(layers=config.layers.model_dump(), budget=budget, ledger_bytes=size(root),
+    return dict(writer_healthy=not (Path(config.paths.state) / 'unhealthy.json').exists(), layers=config.layers.model_dump(), budget=budget, ledger_bytes=size(root),
                 blob_bytes=size(root / 'blobs'), free_bytes=free,
                 latest_manifest=dict(wake=latest.get('wake'), at=latest.get('at')),
                 unsealed_wakes=len(check['unsealed']) + len(check['open']),

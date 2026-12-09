@@ -21,9 +21,14 @@ class MindServer(FastMCP):
         from .state import recover
         if not self.store.integrity_failed and all(f.get('status') == 'accepted' for f in self.store.integrity_findings):
             recover(self.store)
+        try:
+            self.store.durability_barrier()
+        except BaseException:
+            self.store.close()
+            raise
         self.audit_path = Path(config.paths.ledgers) / config.agent / 'audit.jsonl'
         super().__init__('mind-server', host=config.bind.host, port=config.bind.port)
-        if not self.store.integrity_failed:
+        if not self.store.integrity_failed and not self.store.unhealthy:
             self.store.audit({'at': utc_now(), 'startup': config.layers.model_dump()})
         from .wake import snapshot
         self.store.post_startup_snapshot = snapshot(self.store)
@@ -127,8 +132,12 @@ class MindServer(FastMCP):
         result = {'agent': self.config.agent, 'session': self.config.session.session,
                   'wake': self.config.session.wake, 'clock': utc_now()}
         from .wake import check
-        checked = check(self.store)
+        if self.store.unhealthy:
+            checked = dict(findings=self.store.integrity_findings, passed=False)
+        else:
+            checked = check(self.store)
         result.update(findings=checked['findings'], passed=checked['passed'])
+        result['writer_healthy'] = not self.store.unhealthy
         result['auth_refusals_suppressed'] = self.sessions.suppressed
         return result
 
@@ -175,6 +184,8 @@ class MindServer(FastMCP):
         from .wake import refresh
         with self.store.lock:
             refresh(self.store)
+        if self.store.unhealthy:
+            return dict(refused=True, failed_check='writer_unhealthy')
         if self.store.integrity_failed:
             return dict(refused=True, failed_check='integrity_failed')
         from .wake_budget import read_budget, write_budget, spent
@@ -208,6 +219,8 @@ class MindServer(FastMCP):
         from .wake import refresh
         with self.store.lock:
             refresh(self.store)
+        if self.store.unhealthy:
+            return dict(refused=True, failed_check='writer_unhealthy')
         if self.store.integrity_failed:
             return dict(refused=True, failed_check='integrity_failed')
         from .resources import open_records
@@ -230,6 +243,10 @@ class MindServer(FastMCP):
             import asyncio
             while self.capture_pending:
                 await asyncio.gather(*tuple(self.capture_pending))
+        if self.store.unhealthy:
+            if name == 'whoami':
+                return self.whoami()
+            return dict(refused=True, failed_check='writer_unhealthy', reason='Restart after durable recovery before writing.')
         from .wake import refresh, soft
         with self.store.lock:
             refresh(self.store)

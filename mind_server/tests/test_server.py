@@ -28,7 +28,7 @@ def test_identity_clock_and_hidden_flags(config):
     from datetime import datetime, timezone
     before = datetime.now(timezone.utc)
     result = server.whoami()
-    assert set(result) == {'agent', 'session', 'wake', 'clock', 'findings', 'passed', 'auth_refusals_suppressed'}
+    assert set(result) == {'agent', 'session', 'wake', 'clock', 'findings', 'passed', 'auth_refusals_suppressed', 'writer_healthy'}
     assert (result['agent'], result['session'], result['wake']) == (config.agent, config.session.session, config.session.wake)
     assert before <= datetime.fromisoformat(result['clock']) <= datetime.now(timezone.utc)
     assert json.loads(server.audit_path.read_text().splitlines()[-1])['startup'] == config.layers.model_dump()
@@ -86,19 +86,24 @@ async def test_installed_wheel_http(tmp_path, config_path):
                 opened = await login.post(base+'/session/open', json=dict(challenge=challenge['challenge'], signature=base64.b64encode(private.sign(message)).decode()))
                 assert opened.status_code == 200
                 session = opened.json()['session']
-            async with streamable_http_client(base+'/mcp', headers={'Authorization':'Bearer '+session}) as (read, write, _):
+            async with streamable_http_client(base+'/mcp', http_client=httpx.AsyncClient(headers={'Authorization':'Bearer '+session})) as (read, write, _):
                 async with ClientSession(read, write) as client:
                     await client.initialize()
                     answer = await client.call_tool('whoami', {})
                     assert not answer.isError
                     identity = answer.structuredContent
                     assert identity['agent'] == data['agent']
-                    assert set(identity) == {'agent', 'session', 'wake', 'clock', 'findings', 'passed', 'auth_refusals_suppressed'}
+                    assert set(identity) == {'agent', 'session', 'wake', 'clock', 'findings', 'passed', 'auth_refusals_suppressed', 'writer_healthy'}
             installed = subprocess.run([str(python), '-c', 'import mind_server; print(mind_server.__path__[0])'],
                                        stdin=subprocess.DEVNULL, capture_output=True, text=True, check=True)
             root = Path(installed.stdout.strip())
             assert not any(p.name in {'ledgers', 'install', 'state', 'config.json'} for p in root.rglob('*'))
-            assert (tmp_path / 'ledgers' / data['agent'] / 'audit.jsonl').exists()
+            audit_text = (tmp_path / 'ledgers' / data['agent'] / 'audit.jsonl').read_text()
+            import hashlib
+            tool_audit = [r for r in map(json.loads, audit_text.splitlines()) if r.get('call') == 'whoami'][-1]
+            assert tool_audit['agent'] == data['agent']
+            assert tool_audit['session_hash'] == hashlib.sha256(session.encode()).hexdigest()
+            assert session not in audit_text
             assert list(unrelated.iterdir()) == []
         finally:
             process.terminate()

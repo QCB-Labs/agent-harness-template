@@ -1,4 +1,4 @@
-﻿"""Agent-owned Ed25519 challenge sessions and per-request MCP authentication."""
+"""Agent-owned Ed25519 challenge sessions and per-request MCP authentication."""
 import asyncio
 import base64
 import binascii
@@ -141,7 +141,7 @@ class Sessions:
         hashed = hashlib.sha256(authorization[7:].encode()).hexdigest()
         with self.lock:
             matched = next((key for key in self.sessions if hmac.compare_digest(key, hashed)), None)
-            if matched is None or (transport is not None and self.bindings.get(transport) != matched):
+            if matched is None or (transport is not None and not hmac.compare_digest(self.bindings.get(transport, ''), matched)):
                 raise LoginError(401, 'unauthenticated')
             return dict(agent=self.store.config.agent, session_hash=matched), self.sessions[matched]
 
