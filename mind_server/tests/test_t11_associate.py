@@ -70,6 +70,11 @@ async def test_cap_recency_bytes_purity(config):
 async def test_previews(config,kind,key):
  s=setup(config); a=node(s)
  content={key:'z'*100} if key not in ('bytes_ref','missing') else {key:True}
+ if key=='bytes_ref':
+  import hashlib
+  payload=b'fixture blob'; sha=hashlib.sha256(payload).hexdigest()
+  blob=s.store.resolve_blob('blobs/'+sha); blob.parent.mkdir(exist_ok=True); blob.write_bytes(payload)
+  content={'bytes_ref':{'sha256':sha,'path':'blobs/'+sha}}
  b=s.store.append('observations' if kind=='observation' else 'beliefs',dict(kind=kind,at='now',content=content),'p_')['id']
  await edge(s,a,b)
  l=(await s.call_tool('associate',dict(id=a)))['labels'][0]

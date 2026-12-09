@@ -131,8 +131,23 @@ def check_bytes(store):
     from .state import ledger_rows
     try:
         for observation in ledger_rows(store.root / 'observations.jsonl'):
-            seal = observation.get('content', {}).get('seal')
-            if seal and not any(m['id'] == seal.get('manifest') and m['wake'] == seal.get('wake') for m in manifests):
+            content = observation.get('content')
+            content = content if isinstance(content, dict) else {}
+            ref = content.get('bytes_ref')
+            if ref:
+                sha = ref.get('sha256', '') if isinstance(ref, dict) else ''
+                if not isinstance(sha, str) or not re.fullmatch(r'[0-9a-f]{64}', sha):
+                    findings.append(dict(kind='blob_invalid', observation=observation.get('id')))
+                else:
+                    try:
+                        raw = (store.root / 'blobs' / sha).read_bytes()
+                        if digest(raw) != sha:
+                            findings.append(dict(kind='blob_hash', blob=sha))
+                    except OSError:
+                        findings.append(dict(kind='blob_missing', blob=sha))
+            seal = content.get('seal')
+            if seal and (not isinstance(seal, dict) or not any(
+                    m['id'] == seal.get('manifest') and m['wake'] == seal.get('wake') for m in manifests)):
                 findings.append(dict(kind='seal_manifest', observation=observation.get('id')))
     except (OSError, ValueError):
         pass  # Parsing failures are classified separately by the caller.
