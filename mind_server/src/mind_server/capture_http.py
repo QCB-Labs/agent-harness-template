@@ -76,11 +76,9 @@ def install(server):
             async def endpoint(request):
                 store = server.store
                 with store.lock:
-                    if blocked(store):
-                        return JSONResponse({'refused': True, 'failed_check': 'integrity_failed'}, status_code=503)
                     key = authenticate(store, request.headers.get('authorization'))
                     if key is None:
-                        store.audit(dict(at=utc_now(), call=path, input=None, output={'failed_check': 'unauthenticated'}, landed=[], refused=[]))
+                        server.sessions.audit_refusal('unauthenticated')
                         return JSONResponse({'failed_check': 'unauthenticated'}, status_code=401)
                 pending = asyncio.get_running_loop().create_future()
                 server.capture_pending.add(pending)
@@ -91,6 +89,9 @@ def install(server):
                         with store.lock:
                             return refusal(store, path, Refused('schema', 'Invalid JSON.'), None)
                     with store.lock:
+                        if authenticate(store, request.headers.get('authorization')) != key:
+                            server.sessions.audit_refusal('unauthenticated')
+                            return JSONResponse({'failed_check': 'unauthenticated'}, status_code=401)
                         if blocked(store):
                             return JSONResponse({'failed_check': 'integrity_failed'}, status_code=503)
                         if not isinstance(body, dict) or 'key' in body:

@@ -535,3 +535,7 @@ Final-review regression: `test_t13_restore.py::test_restore_refusals[accepted-cl
 ## Brief 73 — fix 2
 - All six test_manifest_anchor_detects_damage and test_manifest_anchor_crash_repair_once cases failed before implementation (fail2.txt); 31 focused tests passed after (pass2.txt).
 
+
+## Brief 73 — fix 3
+- All 12 test_review73_auth cases fail with deliberately broken login implementations: accepting all opens (fail3a.txt, 10 failed), and rejecting failure-mode logins (fail3b.txt, 3 failed). The unmutated handshake suite passes (pass3.txt, 12 passed).
+

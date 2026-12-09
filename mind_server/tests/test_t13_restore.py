@@ -18,7 +18,8 @@ def test_restore_equivalent(config, config_path, tmp_path, monkeypatch, capsys):
     folder = Path(result['folder'])
     target = tmp_path / 'restored'
     _, restored = run(config_path, monkeypatch, capsys, 'restore', str(folder), str(target))
-    assert restored['check']['passed'] and len(restored['rewrites']) == 5
+    assert restored['check']['passed'] and len(restored['rewrites']) == 6
+    assert json.loads((target / 'install/server-id.json').read_bytes()) != json.loads((folder / 'install/server-id.json').read_bytes())
     changed = load_config(target / 'config.json')
     assert Path(changed.foundation.path).is_relative_to(target)
     pin = json.loads((target / 'install/foundation.json').read_bytes())

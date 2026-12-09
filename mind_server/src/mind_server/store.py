@@ -146,7 +146,9 @@ class Store:
 
     def audit(self, entry):
         with self.lock:
-            append_json(self.ledger('audit'), entry)
+            from .auth import identity
+            context = identity.get()
+            append_json(self.ledger('audit'), dict(entry, **(context or {})))
 
     def refusal(self, call, failure):
         output = {'refused': True, 'failed_check': failure.check,

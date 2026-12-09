@@ -1,0 +1,202 @@
+﻿"""Agent-owned Ed25519 challenge sessions and per-request MCP authentication."""
+import asyncio
+import base64
+import binascii
+import hashlib
+import hmac
+import json
+import secrets
+import time
+from contextvars import ContextVar
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from threading import RLock
+
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+from starlette.requests import Request
+from starlette.responses import JSONResponse
+from .integrity import atomic
+from .server_io import utc_now, append_json
+
+identity = ContextVar('mind_session_identity', default=None)
+
+
+def decode(value, length):
+    try:
+        if not isinstance(value, str):
+            raise ValueError()
+        raw = base64.b64decode(value, validate=True)
+        if len(raw) != length or base64.b64encode(raw).decode() != value:
+            raise ValueError()
+        return raw
+    except (ValueError, binascii.Error):
+        raise LoginError(400, 'bad_encoding') from None
+
+
+class LoginError(ValueError):
+    def __init__(self, status, code):
+        self.status, self.code = status, code
+
+
+def register_key(config, public_key, replace=False):
+    decode(public_key, 32)
+    path = Path(config.paths.install) / 'agent-key.json'
+    if path.exists() and not replace:
+        raise ValueError('Agent key exists; replacement requires --replace')
+    replacing = path.exists()
+    atomic(path, dict(agent=config.agent, algorithm='Ed25519', public_key=public_key, registered_at=utc_now()))
+    if replacing:
+        append_json(Path(config.paths.ledgers) / config.agent / 'audit.jsonl',
+                    dict(at=utc_now(), call='register-agent-key', agent=config.agent, replaced=True))
+
+
+class Sessions:
+    def __init__(self, store):
+        self.store = store
+        self.lock = RLock()
+        self.pending, self.sessions, self.bindings = {}, {}, {}
+        self.last_refusal = float('-inf')
+        self.suppressed = 0
+        path = Path(store.config.paths.install) / 'server-id.json'
+        if path.exists():
+            self.server_id = json.loads(path.read_bytes())['server_id']
+        else:
+            self.server_id = secrets.token_hex(16)
+            if self.writable():
+                atomic(path, dict(server_id=self.server_id))
+
+    def writable(self):
+        return not self.store.integrity_failed and not getattr(self.store, 'unhealthy', False)
+
+    def purge(self):
+        now = time.monotonic()
+        with self.lock:
+            self.pending = {k: v for k, v in self.pending.items() if now < v}
+            self.sessions = {k: v for k, v in self.sessions.items() if now < v}
+            self.bindings = {k: v for k, v in self.bindings.items() if v in self.sessions}
+
+    def audit_refusal(self, code):
+        with self.lock:
+            now = time.monotonic()
+            if not self.writable() or now - self.last_refusal < 1:
+                self.suppressed += 1
+                return
+            self.last_refusal = now
+            try:
+                self.store.audit(dict(at=utc_now(), call='authentication', failed_check=code))
+            except Exception:
+                # The writer owns the durable latch. A refusal always remains 401/400.
+                self.suppressed += 1
+                if hasattr(self.store, 'latch'):
+                    self.store.latch()
+
+    def challenge(self):
+        with self.lock:
+            self.purge()
+            if len(self.pending) >= 16:
+                raise LoginError(429, 'challenge_limit')
+            value = base64.b64encode(secrets.token_bytes(32)).decode()
+            self.pending[value] = time.monotonic() + 60
+            return dict(challenge=value, server_id=self.server_id,
+                        expires_at=(datetime.now(timezone.utc) + timedelta(seconds=60)).isoformat())
+
+    def open(self, body):
+        challenge, signature = body.get('challenge'), body.get('signature')
+        decode(challenge, 32)
+        raw = decode(signature, 64)
+        with self.lock:
+            self.purge()
+            if challenge not in self.pending:
+                raise LoginError(401, 'unauthenticated')
+            try:
+                key = json.loads((Path(self.store.config.paths.install) / 'agent-key.json').read_bytes())
+                if key['agent'] != self.store.config.agent or key['algorithm'] != 'Ed25519':
+                    raise ValueError()
+                public = Ed25519PublicKey.from_public_bytes(decode(key['public_key'], 32))
+                message = f'mind-server.session.v1:{self.store.config.agent}:{self.server_id}:{challenge}'.encode()
+                public.verify(raw, message)
+            except (OSError, ValueError, KeyError, InvalidSignature):
+                raise LoginError(401, 'unauthenticated') from None
+            token = base64.b64encode(secrets.token_bytes(32)).decode()
+            hashed = hashlib.sha256(token.encode()).hexdigest()
+            if self.writable():
+                try:
+                    self.store.audit(dict(at=utc_now(), call='session/open', agent=self.store.config.agent, session_hash=hashed))
+                except Exception:
+                    if hasattr(self.store, 'latch'):
+                        self.store.latch()
+                    raise LoginError(503, 'writer_unhealthy') from None
+            del self.pending[challenge]
+            if len(self.sessions) >= 8:
+                del self.sessions[next(iter(self.sessions))]
+            seconds = self.store.config.auth.session_seconds
+            self.sessions[hashed] = time.monotonic() + seconds
+            return dict(session=token, expires_at=(datetime.now(timezone.utc) + timedelta(seconds=seconds)).isoformat())
+
+    def authenticate(self, authorization, transport=None):
+        self.purge()
+        if not authorization or not authorization.startswith('Bearer '):
+            raise LoginError(401, 'unauthenticated')
+        hashed = hashlib.sha256(authorization[7:].encode()).hexdigest()
+        with self.lock:
+            matched = next((key for key in self.sessions if hmac.compare_digest(key, hashed)), None)
+            if matched is None or (transport is not None and self.bindings.get(transport) != matched):
+                raise LoginError(401, 'unauthenticated')
+            return dict(agent=self.store.config.agent, session_hash=matched), self.sessions[matched]
+
+
+class AuthApp:
+    def __init__(self, app, sessions):
+        self.app, self.sessions = app, sessions
+
+    async def __call__(self, scope, receive, send):
+        if scope['type'] != 'http':
+            return await self.app(scope, receive, send)
+        sessions = self.sessions
+        sessions.purge()
+        request = Request(scope, receive)
+        path = scope['path']
+        try:
+            if path.startswith('/session/'):
+                body = bytearray()
+                async for chunk in request.stream():
+                    body.extend(chunk)
+                    if len(body) > 4096:
+                        raise LoginError(413, 'body_too_large')
+                if request.method != 'POST':
+                    return await JSONResponse({}, status_code=405)(scope, receive, send)
+                if path == '/session/challenge':
+                    result = sessions.challenge()
+                elif path == '/session/open':
+                    try:
+                        parsed = json.loads(body)
+                        if not isinstance(parsed, dict):
+                            raise ValueError()
+                    except ValueError:
+                        raise LoginError(400, 'bad_encoding') from None
+                    result = sessions.open(parsed)
+                else:
+                    return await JSONResponse({}, status_code=404)(scope, receive, send)
+                return await JSONResponse(result)(scope, receive, send)
+            if path in ('/ingest', '/wake'):
+                return await self.app(scope, receive, send)
+            context, deadline = sessions.authenticate(request.headers.get('authorization'), request.headers.get('mcp-session-id'))
+            token = identity.set(context)
+            async def bound_send(message):
+                if message['type'] == 'http.response.start':
+                    for key, value in message.get('headers', []):
+                        if key.lower() == b'mcp-session-id':
+                            with sessions.lock:
+                                sessions.bindings[value.decode()] = context['session_hash']
+                await send(message)
+            try:
+                await asyncio.wait_for(self.app(scope, receive, bound_send), max(0, deadline - time.monotonic()))
+            except TimeoutError:
+                pass  # Cancels an open stream at the session's deadline.
+            finally:
+                identity.reset(token)
+        except LoginError as error:
+            if error.status in (400, 401):
+                sessions.audit_refusal(error.code)
+            await JSONResponse(dict(refused=True, failed_check=error.code), status_code=error.status)(scope, receive, send)

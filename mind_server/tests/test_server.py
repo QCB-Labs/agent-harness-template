@@ -28,7 +28,7 @@ def test_identity_clock_and_hidden_flags(config):
     from datetime import datetime, timezone
     before = datetime.now(timezone.utc)
     result = server.whoami()
-    assert set(result) == {'agent', 'session', 'wake', 'clock', 'findings', 'passed'}
+    assert set(result) == {'agent', 'session', 'wake', 'clock', 'findings', 'passed', 'auth_refusals_suppressed'}
     assert (result['agent'], result['session'], result['wake']) == (config.agent, config.session.session, config.session.wake)
     assert before <= datetime.fromisoformat(result['clock']) <= datetime.now(timezone.utc)
     assert json.loads(server.audit_path.read_text().splitlines()[-1])['startup'] == config.layers.model_dump()
@@ -58,6 +58,12 @@ async def test_installed_wheel_http(tmp_path, config_path):
         sock.bind(('127.0.0.1', 0))
         data['bind']['port'] = sock.getsockname()[1]
     config_path.write_text(json.dumps(data))
+    import base64
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+    from mind_server.auth import register_key
+    private = Ed25519PrivateKey.generate()
+    register_key(load_config(config_path), base64.b64encode(private.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)).decode())
     executable = python.with_name('mind-server.exe' if os.name == 'nt' else 'mind-server')
     with (tmp_path / 'server.log').open('w') as log:
         process = subprocess.Popen([str(executable), '--config', str(config_path)], cwd=unrelated,
@@ -72,14 +78,22 @@ async def test_installed_wheel_http(tmp_path, config_path):
                     assert process.poll() is None, (tmp_path / 'server.log').read_text()
                     assert time.monotonic() < deadline
                     await asyncio.sleep(.1)
-            async with streamable_http_client(f"http://127.0.0.1:{data['bind']['port']}/mcp") as (read, write, _):
+            import httpx
+            base = f"http://127.0.0.1:{data['bind']['port']}"
+            async with httpx.AsyncClient() as login:
+                challenge = (await login.post(base+'/session/challenge')).json()
+                message = f"mind-server.session.v1:{data['agent']}:{challenge['server_id']}:{challenge['challenge']}".encode()
+                opened = await login.post(base+'/session/open', json=dict(challenge=challenge['challenge'], signature=base64.b64encode(private.sign(message)).decode()))
+                assert opened.status_code == 200
+                session = opened.json()['session']
+            async with streamable_http_client(base+'/mcp', headers={'Authorization':'Bearer '+session}) as (read, write, _):
                 async with ClientSession(read, write) as client:
                     await client.initialize()
                     answer = await client.call_tool('whoami', {})
                     assert not answer.isError
                     identity = answer.structuredContent
                     assert identity['agent'] == data['agent']
-                    assert set(identity) == {'agent', 'session', 'wake', 'clock', 'findings', 'passed'}
+                    assert set(identity) == {'agent', 'session', 'wake', 'clock', 'findings', 'passed', 'auth_refusals_suppressed'}
             installed = subprocess.run([str(python), '-c', 'import mind_server; print(mind_server.__path__[0])'],
                                        stdin=subprocess.DEVNULL, capture_output=True, text=True, check=True)
             root = Path(installed.stdout.strip())

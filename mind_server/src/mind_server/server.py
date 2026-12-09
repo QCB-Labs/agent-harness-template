@@ -29,6 +29,8 @@ class MindServer(FastMCP):
         self.store.post_startup_snapshot = snapshot(self.store)
         from .capture_http import install
         install(self)
+        from .auth import Sessions
+        self.sessions = Sessions(self.store)
         self.tool()(self.seal)
         self.tool()(self.whoami)
         self.tool()(self.observe)
@@ -47,6 +49,10 @@ class MindServer(FastMCP):
         self.resource('mind://threads/open')(self._threads_text)
         self.resource('mind://commitments/open')(self._commitments_text)
         self._mcp_server.call_tool(validate_input=False)(self._transport_call)
+
+    def streamable_http_app(self):
+        from .auth import AuthApp
+        return AuthApp(super().streamable_http_app(), self.sessions)
 
     async def list_tools(self):
         tools = await super().list_tools()
@@ -123,6 +129,7 @@ class MindServer(FastMCP):
         from .wake import check
         checked = check(self.store)
         result.update(findings=checked['findings'], passed=checked['passed'])
+        result['auth_refusals_suppressed'] = self.sessions.suppressed
         return result
 
     def resolve(self, winner: str, loser: str, reason: str) -> dict:

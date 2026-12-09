@@ -7,9 +7,10 @@ from .config import load_config
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--config', required=True)
-    parser.add_argument('command', nargs='?', choices=['check', 'gaps', 'status', 'backup', 'verify-backup', 'restore', 'pin-foundation', 'accept-findings', 'add-ingest-key'])
+    parser.add_argument('command', nargs='?', choices=['check', 'gaps', 'status', 'backup', 'verify-backup', 'restore', 'pin-foundation', 'accept-findings', 'add-ingest-key', 'register-agent-key'])
     parser.add_argument('name', nargs='?')
     parser.add_argument('target', nargs='?')
+    parser.add_argument('--replace', action='store_true')
     parser.add_argument('--since')
     parser.add_argument('--accept-findings', action='store_true')
     args = parser.parse_args()
@@ -17,6 +18,16 @@ def main():
         config = load_config(args.config)
     except (ValueError, OSError) as error:
         parser.error(str(error))
+    if args.command == 'register-agent-key':
+        from pathlib import Path
+        from .writer import WriterLock
+        from .auth import register_key
+        try:
+            with WriterLock(Path(config.paths.ledgers) / config.agent):
+                register_key(config, args.name, args.replace)
+        except ValueError as error:
+            parser.error(str(error))
+        return
     if args.command == 'add-ingest-key':
         from pathlib import Path
         from .writer import WriterLock

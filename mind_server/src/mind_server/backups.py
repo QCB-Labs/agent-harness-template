@@ -216,6 +216,10 @@ def restore(folder, target, accept=False, held_root=None):
         rewrites.append(dict(file='install/foundation.json', field='path', before=pin['path'], after=foundation))
         pin['path'] = foundation
         atomic(pin_path, pin)
+        import secrets
+        new_id = dict(server_id=secrets.token_hex(16))
+        atomic(target / 'install/server-id.json', new_id)
+        rewrites.append(dict(file='install/server-id.json', field='server_id', after=new_id['server_id']))
         check = scan(load_config(target / 'config.json'))[0]
         record = dict(rewrites=rewrites, check=check, backup_check=metadata['check'],
                       accepted_findings=accept, made_at=utc_now())

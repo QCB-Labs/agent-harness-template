@@ -86,7 +86,12 @@ class Backup(Strict):
     default_dir: str | None = None
 
 
+class Auth(Strict):
+    session_seconds: int = Field(default=7200, gt=0)
+
+
 class Config(Strict):
+    auth: Auth = Field(default_factory=Auth)
     backup: Backup = Field(default_factory=Backup)
     memory_tools: list[str] = Field(default_factory=list)
     capture: Capture = Field(default_factory=Capture)
