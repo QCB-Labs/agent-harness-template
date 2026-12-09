@@ -50,3 +50,4 @@ def test_acceptance_covers_auxiliary_bytes(config):
     data = json.loads((Path(config.paths.state) / name).read_bytes())
     assert {'canaries', 'foundation_pin', 'manifest_anchor', 'blobs'} <= data['auxiliary'].keys()
     assert data['auxiliary']['blobs']
+

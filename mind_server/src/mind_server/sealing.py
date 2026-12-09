@@ -46,7 +46,14 @@ def checkpoint(store, wake, closing, accepted=None, drained=None):
             row['drained'] = drained
         if accepted is not None:
             row['accepted'] = accepted
-        return store.append('manifests', row, 'man_')
+        result = store.append('manifests', row, 'man_')
+        from .integrity import atomic
+        raw = path.read_bytes()
+        atomic(Path(store.config.paths.state) / 'manifest-anchor.json',
+               dict(id=result['id'], sha256=digest(raw.splitlines(keepends=True)[-1]), offset=len(raw)))
+        from .wake import own_auxiliary_write
+        own_auxiliary_write(store, 'manifest_anchor')
+        return result
 
 
 def seal_observation(store, manifest, drained, recovered=False):

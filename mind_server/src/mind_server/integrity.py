@@ -38,6 +38,8 @@ def check_bytes(store):
     path = store.root / 'manifests.jsonl'
     store.bad_manifest = False
     manifest_bytes = b''
+    exact_lines = []
+    store.anchor_repair = None
     if path.exists():
         try:
             manifest_bytes = path.read_bytes()
@@ -59,13 +61,38 @@ def check_bytes(store):
                     raise ValueError('Invalid manifest shape')
                 if row['previous'] != previous:
                     findings.append(dict(kind='manifest_chain', line=index))
+                from .store import record_id
+                if row['id'] != record_id(row, 'man_'):
+                    findings.append(dict(kind='manifest_id', line=index))
+                if not line.endswith(b'\n'):
+                    findings.append(dict(kind='manifest_anchor', reason='Incomplete manifest line'))
                 manifests.append(row)
+                exact_lines.append(line)
             except (ValueError, KeyError, TypeError):
                 findings.append(dict(kind='manifest_chain', line=index))
                 store.bad_manifest = True
             previous = digest(line)
     if manifests:
         latest = manifests[-1]
+        expected_anchor = dict(id=latest['id'], sha256=digest(exact_lines[-1]), offset=len(manifest_bytes))
+        anchor_path = Path(store.config.paths.state) / 'manifest-anchor.json'
+        try:
+            anchor = json.loads(anchor_path.read_bytes())
+        except FileNotFoundError:
+            anchor = None
+        except (OSError, ValueError):
+            anchor = {}
+        if anchor != expected_anchor:
+            repairable = not findings and (
+                (anchor is None and len(manifests) == 1 and latest['previous'] is None) or
+                (len(manifests) >= 2 and anchor == dict(
+                    id=manifests[-2]['id'], sha256=digest(exact_lines[-2]),
+                    offset=len(manifest_bytes) - len(exact_lines[-1]))
+                 and latest['previous'] == digest(exact_lines[-2])))
+            if repairable:
+                store.anchor_repair = expected_anchor
+            else:
+                findings.append(dict(kind='manifest_anchor_missing' if anchor is None else 'manifest_anchor'))
         for name, expected in sorted(latest['ledgers'].items()):
             path = store.root / (name + '.jsonl')
             try:
@@ -98,6 +125,17 @@ def check_bytes(store):
                                 for f in findings]
             except (OSError, ValueError, KeyError, TypeError):
                 pass
+    if store.anchor_repair is not None and not getattr(store, 'starting', False):
+        findings.append(dict(kind='manifest_anchor_pending'))
+    # Seal references must point to a manifest of the same wake.
+    from .state import ledger_rows
+    try:
+        for observation in ledger_rows(store.root / 'observations.jsonl'):
+            seal = observation.get('content', {}).get('seal')
+            if seal and not any(m['id'] == seal.get('manifest') and m['wake'] == seal.get('wake') for m in manifests):
+                findings.append(dict(kind='seal_manifest', observation=observation.get('id')))
+    except (OSError, ValueError):
+        pass  # Parsing failures are classified separately by the caller.
     return findings, manifests
 
 

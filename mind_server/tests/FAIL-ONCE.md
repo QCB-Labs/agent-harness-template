@@ -531,3 +531,7 @@ Final-review regression: `test_t13_restore.py::test_restore_refusals[accepted-cl
 ## Brief 73 — fix 1
 - test_acceptance_not_inherited, test_accepted_start_can_append_then_seal, test_acceptance_covers_auxiliary_bytes: all failed against original code (SCRATCH/fail1.txt), then passed (SCRATCH/pass1.txt, 25 tests).
 
+
+## Brief 73 — fix 2
+- All six test_manifest_anchor_detects_damage and test_manifest_anchor_crash_repair_once cases failed before implementation (fail2.txt); 31 focused tests passed after (pass2.txt).
+

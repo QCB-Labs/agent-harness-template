@@ -41,6 +41,7 @@ class Store:
 
     def _initialize(self):
         config = self.config
+        self.starting = True
         from .integrity import check_bytes, state_file
         self.integrity_findings, self.manifests = check_bytes(self)
         self.expected_ledgers = set(self.manifests[-1]['ledgers']) if self.manifests else set()
@@ -84,6 +85,13 @@ class Store:
         if not self.integrity_findings:
             recover_resolutions(self)
         rebuild(self)
+        if self.anchor_repair is not None and not self.integrity_findings:
+            from .integrity import atomic
+            atomic(Path(self.config.paths.state) / 'manifest-anchor.json', self.anchor_repair)
+            from .wake import own_auxiliary_write
+            own_auxiliary_write(self, 'manifest_anchor')
+            self.audit(dict(at=utc_now(), call='repair_manifest_anchor', anchor=self.anchor_repair))
+        self.starting = False
 
     def close(self):
         self.writer.close()
