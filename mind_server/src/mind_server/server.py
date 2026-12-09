@@ -92,7 +92,9 @@ class MindServer(FastMCP):
         from .budgets import serialize
         return CallToolResult(content=[TextContent(type='text', text=serialize(result))],
                               structuredContent=result if isinstance(result, dict) else None,
-                              isError=bool(isinstance(result, dict) and result.get('refused')))
+                              # Only a revoked session's refusal is an MCP error; ordinary refusals are results (T4).
+                              isError=bool(isinstance(result, dict) and result.get('refused')
+                                           and result.get('failed_check') == 'unauthenticated'))
 
     def seal(self, keep: list[dict], learned: str, not_owed: str,
              checked: str | None = None, emergency: bool = False) -> dict:
