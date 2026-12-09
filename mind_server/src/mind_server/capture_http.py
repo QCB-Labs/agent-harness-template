@@ -7,6 +7,7 @@ from pydantic import Field
 from .config import Strict
 from .integrity import atomic
 from .store import Refused
+from .budgets import schema_reason
 from .server_io import utc_now
 
 class Wake(Strict):
@@ -47,7 +48,7 @@ def register(store, key, body):
     try:
         wake = Wake.model_validate(body)
     except ValueError as error:
-        raise Refused('schema', str(error)) from error
+        raise Refused('schema', schema_reason(error)) from error
     if 'wake' not in store.config.ingest.keys[key].can:
         raise Refused('ingest_not_allowed', 'Key does not permit wake registration.')
     rows = mapping(store)
@@ -65,7 +66,10 @@ def blocked(store):
 
 def install(server):
     import asyncio
-    from starlette.responses import JSONResponse
+    from starlette.responses import JSONResponse as RawJSONResponse
+    from .budgets import bounded
+    def JSONResponse(data, **kwargs):
+        return RawJSONResponse(bounded(data, server.config.limits.answer_bytes), **kwargs)
     server.capture_pending = set()
 
     def refusal(store, path, failure, body):
@@ -95,7 +99,7 @@ def install(server):
                                 server.sessions.audit_refusal('unauthenticated')
                                 return JSONResponse({'failed_check':'unauthenticated'}, status_code=401)
                             if blocked(store):
-                                return JSONResponse({'failed_check':'writer_unhealthy' if getattr(store,'unhealthy',False) else 'integrity_failed'}, status_code=503)
+                                return JSONResponse({'failed_check':'writer_unhealthy' if store.unhealthy else 'integrity_failed'}, status_code=503)
                             return refusal(store, path, Refused('schema', 'Invalid JSON.'), None)
                     with store.lock:
                         if authenticate(store, request.headers.get('authorization')) != key:

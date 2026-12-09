@@ -4,6 +4,7 @@ from datetime import datetime, timedelta
 from jsonschema import validate, ValidationError
 from .config import Domain
 from .store import SERVER_FIELDS, Refused
+from .budgets import schema_reason
 from .server_io import utc_now
 
 Kind = Literal['percept', 'episode', 'belief', 'impression', 'procedure', 'ruling', 'thread', 'commitment']
@@ -60,7 +61,7 @@ def propose(store, kind, record):
         validate(record, {'type':'object','properties':properties,
                           'required':['domain','derived_from','provenance','content'], 'additionalProperties':False})
     except ValidationError as error:
-        raise Refused('schema', error.message) from error
+        raise Refused('schema', schema_reason(error)) from error
     content=record['content']
     if kind == 'thread':
         if any(not content.get(k) for k in ('question','closes_when')):

@@ -5,6 +5,7 @@ from typing import Annotated
 
 from pydantic import Field
 from .config import Strict, Domain
+from .budgets import schema_reason
 from .server_io import utc_now
 from .store import Refused
 
@@ -19,7 +20,7 @@ def _ingest(store, *, key, channel, source, event, status, route, raw=None, byte
         request = Request.model_validate(dict(key=key, channel=channel, source=source, event=event,
                                              status=status, route=route, cards=cards, step=step))
     except ValueError as error:
-        raise Refused('schema', str(error)) from error
+        raise Refused('schema', schema_reason(error)) from error
     source = request.source.model_dump(exclude_none=True)
     if channel.startswith('subagent:'):
         source['kind'] = 'subagent'

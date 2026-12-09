@@ -12,7 +12,7 @@ SERVER_FIELDS = {'id', 'at', 'author', 'used_in', 'authority', 'external_origin'
 
 class Refused(ValueError):
     def __init__(self, check, reason, what='Supply a valid observation.', *, observation_id=None):
-        self.check, self.reason, self.what = check, reason, what
+        self.check, self.reason, self.what = check, str(reason)[:300], what
         self.observation_id = observation_id
         super().__init__(reason)
 

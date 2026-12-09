@@ -2,6 +2,7 @@
 import hashlib
 import json
 import re
+from .budgets import schema_reason
 from .server_io import utc_now
 from .store import Refused
 from .state import ledger_rows
@@ -79,7 +80,7 @@ def capture(store, *, channel, source, event, status, route, raw, bytes_ref, car
             try:
                 ref = BytesRef.model_validate(bytes_ref)
             except ValueError as error:
-                raise Refused('schema', str(error)) from error
+                raise Refused('schema', schema_reason(error)) from error
             path = store.resolve_blob('blobs/' + ref.sha256)
             if not path.exists() or hashlib.sha256(path.read_bytes()).hexdigest() != ref.sha256:
                 raise Refused('invalid_blob', 'Blob is missing or does not match.')

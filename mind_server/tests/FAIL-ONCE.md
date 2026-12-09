@@ -552,4 +552,7 @@ Final-review regression: `test_t13_restore.py::test_restore_refusals[accepted-cl
 ## Brief 73 â€” fix 8
 - Both test_writer_failure_latches_and_restart_syncs cases failed without a latch (fail8.txt), then passed with observation/audit fsync injection (pass8c).
 
+## Brief 73 â€” fix 9
+- Both test_schema_error_never_echoes_large_value and test_large_success_keeps_prefix_and_count failed before bounded answers (fail9.txt); passed after (pass9).
+
 Supplementary startup regression: exact accepted prefix damage plus a permitted first-anchor crash failed before the startup acceptance-view correction (SCRATCH/combined-before.txt), then passed (SCRATCH/combined-after.txt). This probe is SCRATCH-only and adds no pytest instance.

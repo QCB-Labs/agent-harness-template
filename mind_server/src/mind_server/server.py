@@ -6,6 +6,7 @@ from pathlib import Path
 from jsonschema import validate, ValidationError
 from mcp.server.fastmcp import FastMCP
 from mcp.types import CallToolResult, TextContent
+from .budgets import schema_reason
 from .server_io import utc_now
 from .store import Store, Refused
 from .observations import write_observation, BytesRef
@@ -205,7 +206,8 @@ class MindServer(FastMCP):
                 result, identifier = self.store.refusal(name, error)
                 refused.append(identifier)
             self.store.audit(dict(at=utc_now(), call=name, input={}, output=result, landed=[], refused=refused))
-        return result
+        from .budgets import bounded
+        return bounded(result, self.config.limits.answer_bytes)
 
     def _threads_text(self) -> str:
         from .budgets import serialize
@@ -236,9 +238,14 @@ class MindServer(FastMCP):
                 result, identifier = self.store.refusal(name, error)
                 refused.append(identifier)
         self.store.audit(dict(at=utc_now(), call=name, input={}, output=result, landed=[], refused=refused))
-        return result
+        from .budgets import bounded
+        return bounded(result, self.config.limits.answer_bytes)
 
     async def call_tool(self, name, arguments):
+        from .budgets import bounded
+        return bounded(await self._call_tool(name, arguments), self.config.limits.answer_bytes)
+
+    async def _call_tool(self, name, arguments):
         if name in ('seal', 'whoami'):
             import asyncio
             while self.capture_pending:
@@ -289,7 +296,7 @@ class MindServer(FastMCP):
                 if name == 'propose':
                     landed.extend(link['id'] for link in all_records(self.store)[1] if link['from'] == result['id'])
         except ValidationError as error:
-            result, identifier = self.store.refusal(name, Refused('schema', error.message))
+            result, identifier = self.store.refusal(name, Refused('schema', schema_reason(error)))
             refused.append(identifier)
         except Refused as error:
             from .wake import soft

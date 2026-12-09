@@ -46,3 +46,46 @@ def visible(store, record):
         record['content'] = dict(record['content'])
         record['content']['size'] = store.resolve_blob(record['content']['bytes_ref']['path']).stat().st_size
     return record
+
+
+def schema_reason(error):
+    """Only location and schema expectation; never render the supplied instance."""
+    if hasattr(error, 'absolute_path'):
+        path = '.'.join(map(str, error.absolute_path)) or '$'
+        expected = error.schema.get('type', error.validator)
+        return f'{path}: expected {expected}'[:300]
+    if hasattr(error, 'errors'):
+        first = error.errors(include_input=False)[0]
+        path = '.'.join(map(str, first['loc'])) or '$'
+        return f"{path}: expected {first['type']}"[:300]
+    return '$: expected valid schema fields'
+
+
+def bounded(answer, cap):
+    if size(answer) <= cap:
+        return answer
+    if not isinstance(answer, dict):
+        return dict(refused=True, failed_check='answer_too_large')
+    result = {k:v for k,v in answer.items() if k not in ('bytes','wake_bytes_left','records_left')}
+    for key, value in list(result.items()):
+        if isinstance(value, list) and size(result) > cap:
+            total = len(value)
+            low, high = 0, total
+            result[key+'_count'] = total
+            while low < high:
+                middle = (low+high+1)//2
+                trial = dict(result, **{key:value[:middle], 'left_out':total-middle})
+                if size(trial) <= cap:
+                    low = middle
+                else:
+                    high = middle-1
+            result[key], result['left_out'] = value[:low], total-low
+    if size(result) <= cap:
+        return result
+    # Oversized nested metadata is reported as omitted, never partially presented as evidence.
+    for key in sorted(result, key=lambda k:size(result[k]), reverse=True):
+        if isinstance(result[key], (dict,list,str)):
+            result[key] = dict(omitted=True)
+        if size(result) <= cap:
+            return result
+    return dict(refused=True, failed_check='answer_too_large')
