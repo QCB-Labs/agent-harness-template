@@ -561,3 +561,19 @@ Final-review regression: `test_t13_restore.py::test_restore_refusals[accepted-cl
 Supplementary startup regression: exact accepted prefix damage plus a permitted first-anchor crash failed before the startup acceptance-view correction (SCRATCH/combined-before.txt), then passed (SCRATCH/combined-after.txt). This probe is SCRATCH-only and adds no pytest instance.
 
 Final integration: test_live_integrity_soft_gate additionally verifies decreasing wake allowance without persistent budget writes. This assertion failed before memory-only soft budgeting (SCRATCH/soft-budget-before.txt) and passed afterward (SCRATCH/soft-budget-after.txt).
+
+## Brief 74 - fix 1
+- test_empty_manifest_after_seal[True/False] and test_never_sealed_and_orphan_anchor failed before the zero-manifest anchor check (SCRATCH74/fail1.txt), then passed (pass1). Regression coverage only: a header-only, never-sealed store with no anchor gives no finding (passes on the baseline too).
+
+## Brief 74 - fix 2
+- All eight test_replacement_restart cases (short/long replacement x crash after gap, after reset, after an intermediate advance, none) and test_repeated_replacements (A->B->A->B, three gaps) failed before durable gap ordering and cursor generations (fail2.txt), then passed (pass2).
+
+## Brief 74 - fix 3
+- test_real_stream_and_idle_transport_end[eviction/expiry] and test_revoked_dispatch_and_shared_capture failed before revocation (fail3.txt), then passed (pass3). test_dispatch_revocation_boundary[inside=False/True] checks the second liveness check and that a write already inside its section finishes with its audit entry.
+- Mutation: with asyncio.shield removed from _call_tool's capture wait, test_revoked_dispatch_and_shared_capture and test_other_caller_and_ingest_survive fail (SCRATCH74/mutation-shield.txt). test_other_caller_and_ingest_survive's ingest body lacked route='hook' when Codex stopped (400); POE added it.
+
+## Brief 74 - fix 4
+- test_challenge_flood, test_challenge_authentication[0/16/24/foreign/expired/old] and test_used_success_only_and_audit_atomicity failed on the baseline (fail4.txt), then passed (pass4). The baseline fails them only because it refuses 56-byte challenges, so this is not evidence for the MAC check.
+- Mutation: with the MAC comparison in Sessions.open skipped, test_challenge_authentication[0], [16], [24] and [foreign] fail (SCRATCH74/mutation-mac.txt); each tampered or foreign challenge is signed correctly by the test agent key, so the MAC is the only thing wrong.
+- Removed: brief 73's "17th challenge is 429" assertion in test_session_limits_restart_registration_and_audit (there is no challenge pool now). test_login_signature_refusals[expired] now expires by the challenge's own deadline.
+- Regression coverage only (pass on the baseline too): a bad signature leaves the challenge usable; two concurrent opens with one challenge give one session (brief 73's test).
