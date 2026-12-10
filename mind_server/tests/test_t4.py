@@ -197,7 +197,7 @@ async def test_recent_wake_order_preview_and_limit(config, monkeypatch):
     assert len(result)==20 and [r['id'] for r in result]==list(reversed(ids[-20:]))
     assert old not in [r['id'] for r in result]
     assert result[0]['preview']==('21'*100)[:80]
-    assert set(result[0])=={'id','tool','at','status','preview'}
+    assert set(result[0])=={'id','tool','at','status','preview','citable'}  # citable: brief 77 fix 3
     assert result[0]['tool']=='tool:fixture.read' and result[0]['status']=='delivered'
     assert (await server.call_tool('recent_observations',{'limit':1}))['entries']==result[:1]
     assert (await server.call_tool('recent_observations',{'limit':21}))['failed_check']=='bad_limit'

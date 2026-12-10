@@ -51,8 +51,22 @@ def recent_observations(store, limit):
         current = [r for r in records.values() if r['kind']=='observation'
                    and r['author']['wake']==store.config.session.wake]
         current.sort(key=lambda r:r['at'], reverse=True)
-        entries = [dict(id=r['id'], tool=r['provenance']['channel'], at=r['at'], status=r['status'],
-                     preview=r['content']['raw'][:80] if 'raw' in r['content'] else '<blob>')
-                for r in current[:limit]]
+        # Brief 77 fix 3: say what can be cited. A placeholder (no content yet) never can;
+        # once a later observation resolves it, point to that one. Statuses are the current
+        # ones (status records applied), as the validator sees them.
+        from .capture import rebuild
+        captured = rebuild(store)
+        resolved_by = {r['resolves']: r['id'] for r in records.values()
+                       if r['kind'] == 'observation' and r.get('resolves')}
+        entries = []
+        for r in current[:limit]:
+            status = captured[r['id']]['status'] if r['id'] in captured else r['status']
+            placeholder = bool(r['content'].get('missing')) or 'raw' not in r['content'] and 'bytes_ref' not in r['content']
+            entry = dict(id=r['id'], tool=r['provenance']['channel'], at=r['at'], status=status,
+                         preview=r['content']['raw'][:80] if 'raw' in r['content'] else ('<blob>' if 'bytes_ref' in r['content'] else ''),
+                         citable=not placeholder and status in ('delivered', 'failed'))
+            if placeholder and r['id'] in resolved_by:
+                entry['resolved_by'] = resolved_by[r['id']]
+            entries.append(entry)
 
         return dict(entries=entries, omitted=max(0, len(current)-limit))
