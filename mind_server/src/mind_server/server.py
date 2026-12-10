@@ -158,6 +158,7 @@ class MindServer(FastMCP):
         result.update(findings=checked['findings'], passed=checked['passed'])
         result['writer_healthy'] = not self.store.unhealthy
         result['auth_refusals_suppressed'] = self.sessions.suppressed
+        result['server_id'] = self.sessions.server_id
         return result
 
     def resolve(self, winner: str, loser: str, reason: str) -> dict:
