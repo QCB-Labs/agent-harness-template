@@ -580,3 +580,49 @@ Final integration: test_live_integrity_soft_gate additionally verifies decreasin
 
 ## Brief 74 follow-up - mcp internals guard (POE, 10 Dec)
 - test_missing_internals_refuse_to_serve[_server_instances/_discard_session] fails before the guard (no check_session_manager; nothing refuses), then passes. test_installed_mcp_has_revocation_internals is regression coverage: it passes on mcp 1.30.0 and fails the day an upgrade drops either internal.
+
+## Brief 75 — T9b, T12 and T14
+
+Fail-once checks ran against disposable source mirrors, never the development
+working tree or a live installation. Each named mutation produced pytest exit 1;
+the source was restored afterwards. Logs and the machine-readable results are in
+SCRATCH75 (`fail-once-results.json`, `fail-once-<name>.txt`).
+
+- `reader-step`: match GENERIC N to planner N-2 instead of N-1; the real-probe
+  transcript/host-call-id test fails.
+- `probe-isolation`: disable the expected server-id comparison; a probe-targeted
+  ingest reaches the wrong installation and the refusal test fails.
+- The agent-side checks cover the lease, durable IDs, hook registration,
+  installer secrecy, readiness evidence chain, protocol tool registry,
+  rollback and freeze hashes (see its tests/MIND-FAIL-ONCE.md).
+
+The first hook-registration mutation escaped detection: the test checked its
+wake number but not its endpoint. The assertion was strengthened to require
+`/wake`; the repeated mutation then failed. This is recorded as an actual
+validator correction, not presented as an initial pass.
+
+Regression found by the broad package suite: a stale placeholder after resolution
+must keep returning the original placeholder ID. The new boundary-before-hook
+handling initially returned the resolved result ID instead. The condition now
+preserves the established placeholder path; the 35 event/capture/probe checks pass.
+
+Real fixture copies retain step types, tool arguments, timing shape and output.txt
+bytes. Public JSON fixtures replace the local user-path prefix with a synthetic
+fixture root to satisfy repository privacy checks. fixture-origin.json records
+both hashes; the untouched source copies remain in SCRATCH75.
+
+Additional Brief 75 mutations (same disposable-mirror protocol):
+- `probe-copy-live-path`: deliberately configure the probe copy to use the source
+  ledger directory. The sealed-source test fails its final byte-for-byte ledger
+  comparison, proving that an actual probe write leaking to that source is caught.
+- `shim-retry`: remove the second authenticated request attempt. The client tests
+  fail for direct and ExceptionGroup-wrapped 401s, including repeated refusal.
+- `loopback-only`: disable the capture-origin check. The no-network tests fail
+  before a dummy key can be sent to an external or non-origin URL.
+- `freeze-hash` was strengthened: the mutation now writes a well-formed but wrong
+  SHA-256 value, and the test compares it against the actual protocol bytes.
+
+A probe copy starts a new session/wake after the copied records, so a sealed
+source does not leave the probe shim permanently outside an open wake. The
+fixture verifies a copy of a sealed source, writes and captures in the copy,
+and checks that every source-ledger byte remains unchanged.
