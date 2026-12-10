@@ -87,6 +87,8 @@ def capture(store, *, channel, source, event, status, route, raw, bytes_ref, car
             data = path.read_bytes()
         digest = payload_hash(data)
     group = store.event_index.get(key(event), [])
+    if status == 'missing_result' and group and not any(row['content'].get('missing') for row in group):
+        return {'id': next(row['id'] for row in group if not row['content'].get('missing')), 'outcome': 'duplicate'}, []
     same = next((r for r in group if r['payload_hash'] == digest), None)
     if same:
         changed = change_status(store, same, status, route)
