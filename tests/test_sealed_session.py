@@ -87,3 +87,18 @@ def test_an_unreadable_seal_refuses(repo, monkeypatch):
         raise PermissionError("simulated")
     monkeypatch.setattr(stop_marker, "sealed_present", broken)
     assert h.append_lesson("Made-up lesson.") == stop_marker.SEALED_CHECK_FAILURE
+
+
+def test_a_file_where_the_private_folder_should_be_is_not_a_seal(repo, monkeypatch):
+    """Linux reports a file in the path as NotADirectoryError, Windows as not found.
+    Either way no marker can stand there, so writes go on."""
+    real_lstat = Path.lstat
+
+    def linux_lstat(self, *args, **kwargs):
+        if self.name == "sealed-session":
+            raise NotADirectoryError(20, "Not a directory", str(self))
+        return real_lstat(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "lstat", linux_lstat)
+    assert stop_marker.sealed_present(repo) is False
+    assert not h.append_lesson("Made-up lesson.").startswith("REFUSED")

@@ -85,7 +85,10 @@ def sealed_present(root: Path) -> bool:
     try:
         (root / _memory_dir(root) / "private" / "sealed-session").lstat()
         return True
-    except FileNotFoundError:
+    except (FileNotFoundError, NotADirectoryError):
+        # NotADirectoryError: something other than a folder stands where the
+        # private folder should be, so no marker can be inside it. Windows
+        # reports that case as not found; Linux reports it this way.
         return False
 
 
