@@ -20,6 +20,27 @@ def mapping(store):
     path = Path(store.config.paths.state) / 'wakes.json'
     return json.loads(path.read_bytes()) if path.exists() else {}
 
+def resume_wake(config):
+    """At start, follow the newest registered wake that has not been sealed (brief 77 fix 2).
+
+    The configured wake is only a default: a long-lived adapter may start this server
+    with the wake it read hours earlier, and a conversation already registered is never
+    registered again. Sealed wakes are those with a manifest.
+    """
+    from .state import ledger_rows
+    path = Path(config.paths.state) / 'wakes.json'
+    rows = json.loads(path.read_bytes()) if path.exists() else {}
+    try:
+        sealed = {row.get('wake') for row in ledger_rows(Path(config.paths.ledgers) / config.agent / 'manifests.jsonl')}
+    except (OSError, ValueError):
+        sealed = set()
+    open_rows = [row for row in rows.values() if isinstance(row.get('wake'), int) and row['wake'] not in sealed]
+    if open_rows:
+        newest = max(open_rows, key=lambda row: row['wake'])
+        if newest['wake'] > config.session.wake:
+            config.session.wake = newest['wake']
+            config.session.session = newest['conversation']
+
 def add_key(config, name):
     if name not in config.ingest.keys:
         raise ValueError('Configure ingest.keys permissions before creating a key.')

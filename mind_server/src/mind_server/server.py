@@ -30,6 +30,8 @@ def check_session_manager(manager):
 class MindServer(FastMCP):
     def __init__(self, config):
         self.config = config
+        from .capture_http import resume_wake
+        resume_wake(config)
         self.store = Store(config)
         from .state import recover
         if not self.store.integrity_failed and all(f.get('status') == 'accepted' for f in self.store.integrity_findings):
