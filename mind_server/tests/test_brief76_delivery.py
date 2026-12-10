@@ -1,4 +1,4 @@
-﻿import pytest
+import pytest
 from mind_server.server import MindServer
 from mind_server.observations import trusted_ingest
 from mind_server.capture import rebuild

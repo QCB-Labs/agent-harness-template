@@ -25,7 +25,7 @@ def test_probe_transcript_and_hook_identity(config, tmp_path):
         event = dict(client='antigravity', conversation='c', call='real-hook-call', part=0)
         ingest(server.store, key='test', channel='tool:probe.echo', source={'kind':'site'},
                event=event, step=2, status='missing_result', route='hook', args={'text':'hello hook'})
-        assert sweep(server.store, 1) == []
+        assert sweep(server.store, 1, fallback=True) == []
         rows = list(rebuild(server.store).values())
         delivered = [row for row in rows if row['status'] == 'delivered' and not row['content'].get('missing')]
         assert len(delivered) == 4
@@ -37,7 +37,7 @@ def test_probe_transcript_and_hook_identity(config, tmp_path):
         raw = server.store.resolve_blob(big['content']['bytes_ref']['path']).read_text()
         assert len(raw) > 40000
         before = len(rows)
-        sweep(server.store, 1)
+        sweep(server.store, 1, fallback=True)
         assert len(rebuild(server.store)) == before
     finally:
         server.store.close()

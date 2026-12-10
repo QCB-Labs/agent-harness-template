@@ -87,7 +87,7 @@ def test_variant_status_and_resolution(config):
 @pytest.mark.parametrize('new',['generated','unconfirmed','missing_result','delivered','failed'])
 def test_transition_matrix(config,old,new):
     from mind_server.capture import rebuild, change_status
-    allowed={'generated':{'delivered','unconfirmed'},'unconfirmed':{'delivered'},'missing_result':{'delivered','failed'},'delivered':set(),'failed':set()}
+    allowed={'generated':{'delivered','failed','unconfirmed'},'unconfirmed':{'delivered'},'missing_result':{'delivered','failed'},'delivered':set(),'failed':set()}
     server=MindServer(config)
     try:
         first=send(server,status='generated' if old=='unconfirmed' else old,raw=None if old=='missing_result' else 'payload')

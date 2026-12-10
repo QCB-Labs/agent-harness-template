@@ -33,7 +33,9 @@ def rebuild(store):
     path = store.root / 'observations.jsonl'
     if path.exists():
         for row in ledger_rows(path):
-            if row.get('kind') == 'status':
+            if row.get('kind') == 'alias':
+                index[key(row['event'])] = index.get(key(row['target']), [])
+            elif row.get('kind') == 'status':
                 if row['of'] in records:
                     records[row['of']]['status'] = row['status']
                     records[row['of']]['seen'].add(row['status'])
@@ -64,7 +66,17 @@ def change_status(store, row, status, route, by=None):
 def capture(store, *, channel, source, event, status, route, raw, bytes_ref, cards, step):
     store.guard()
     from .observations import write_observation, BytesRef
-    rebuild(store)
+    records = rebuild(store)
+    if route == 'hook' and step is not None and key(event) not in store.event_index:
+        fallback = next((row for row in records.values()
+                         if row.get('step') == step
+                         and row['event']['client'] == event['client']
+                         and row['event']['conversation'] == event['conversation']
+                         and row['event']['part'] == event['part']
+                         and row['event']['call'] == 'step-' + str(step)), None)
+        if fallback:
+            store.append('observations', dict(kind='alias', event=event, target=fallback['event'], at=utc_now()), 'als_')
+            rebuild(store)
     if status == 'missing_result':
         if raw is not None or bytes_ref is not None:
             raise Refused('schema', 'missing_result has no payload.')
@@ -88,10 +100,13 @@ def capture(store, *, channel, source, event, status, route, raw, bytes_ref, car
         digest = payload_hash(data)
     group = store.event_index.get(key(event), [])
     if route == 'hook' and group:
-        boundary = next((row for row in group if not row['content'].get('missing')), None)
+        boundary = next((row for row in group if not row['content'].get('missing')
+                         and (row['route'] == 'boundary' or row['event']['call'] != event['call'])), None)
         if boundary is not None and status in ('missing_result', 'failed'):
             changed = change_status(store, boundary, 'failed' if status == 'failed' else 'delivered', route)
             return {'id': boundary['id'], 'outcome': 'status' if changed else 'duplicate'}, ([changed['id']] if changed else [])
+    if status == 'missing_result' and group and not any(row['content'].get('missing') for row in group):
+        return {'id': next(row['id'] for row in group if not row['content'].get('missing')), 'outcome': 'duplicate'}, []
     same = next((r for r in group if r['payload_hash'] == digest), None)
     if same:
         changed = change_status(store, same, status, route)

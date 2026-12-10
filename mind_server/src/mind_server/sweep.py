@@ -62,7 +62,7 @@ def sweep(store, wake, *, conversation_only=None, fallback=False):
             atomic(path,cursors)
         if registration['client'] == 'antigravity':
             from .antigravity import read
-            steps, read_gaps = read(conversation, cursor, data, file, store)
+            steps, read_gaps = read(conversation, cursor, data, file, store, fallback=fallback)
         else:
             steps, read_gaps = read_fixture(conversation, cursor, data)
         gaps.extend(read_gaps)
@@ -109,7 +109,7 @@ def drain(store, wake=None):
     with store.lock:
         available = store.config.capture.sweeper != 'none'
         if available:
-            sweep(store, wake)
+            sweep(store, wake, fallback=True)
         gaps = []
         registrations = mapping(store)
         for row in rebuild(store).values():

@@ -14,7 +14,7 @@ def strip_times(text):
     return re.sub(r'\A(?:(?:Created At:|Completed At:)[^\r\n]*(?:\r?\n|$))+', '', text)
 
 
-def read(conversation, cursor, data, file, store):
+def read(conversation, cursor, data, file, store, fallback=False):
     """Read only complete lines; preserve byte offsets for the existing sweeper."""
     previous = {}
     steps, gaps = [], []
@@ -37,6 +37,8 @@ def read(conversation, cursor, data, file, store):
                     tool = tool_name(calls[0])
                     output = Path(file).parent.parent / 'steps' / str(number) / 'output.txt'
                     raw = output.read_bytes().decode('utf-8') if output.exists() else row.get('content', '')
+                    if number not in hooks and not fallback and not tool.startswith('mind.'):
+                        break
                     event = hooks.get(number, dict(client='antigravity', conversation=conversation,
                                                    call='step-' + str(number), part=0))
                     item = dict(step=number, call=event['call'], tool=tool, result=strip_times(raw),
