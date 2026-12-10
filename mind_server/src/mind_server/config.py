@@ -76,7 +76,7 @@ class Foundation(Strict):
 
 
 class Capture(Strict):
-    sweeper: Literal["none", "fixture"] = "none"
+    sweeper: Literal["none", "fixture", "antigravity"] = "none"
     transcripts: str = "."
     ignore_tools: list[str] = Field(default_factory=list)
     source_kinds: dict[str, str] = Field(default_factory=dict)

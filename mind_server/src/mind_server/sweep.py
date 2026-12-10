@@ -60,7 +60,11 @@ def sweep(store, wake):
                           generation=cursor['generation'] + 1, resweep=True)
             cursors[conversation] = cursor
             atomic(path,cursors)
-        steps, read_gaps = read_fixture(conversation, cursor, data)
+        if registration['client'] == 'antigravity':
+            from .antigravity import read
+            steps, read_gaps = read(conversation, cursor, data, file, store)
+        else:
+            steps, read_gaps = read_fixture(conversation, cursor, data)
         gaps.extend(read_gaps)
         for index, (row, end) in enumerate(steps):
             tool = row['tool']
@@ -80,7 +84,7 @@ def sweep(store, wake):
             kind = 'self' if tool in config.memory_tools else config.capture.source_kinds.get(tool, 'site')
             from .capture import key, TRANSITIONS
             rebuild(store)
-            event = dict(client='fixture', conversation=conversation, call=row['call'], part=row.get('part',0))
+            event = dict(client=row.get('client', 'fixture'), conversation=conversation, call=row['call'], part=row.get('part',0))
             group = store.event_index.get(key(event), [])
             if cursor.get('resweep') and group and status not in TRANSITIONS[group[0]['status']]:
                 store.audit(dict(at=utc_now(), call='sweep_replay', output={'outcome':'replayed'}, landed=[], refused=[]))
@@ -89,7 +93,7 @@ def sweep(store, wake):
                 continue
             from .observations import trusted_ingest
             try:
-                trusted_ingest(store, channel='tool:' + tool, source={'kind': kind}, event=dict(client='fixture', conversation=conversation, call=row['call'], part=row.get('part', 0)), raw=raw, status=status, route='sweep', cards=row.get('cards'), step=row['step'])
+                trusted_ingest(store, channel='tool:' + tool, source={'kind': kind}, event=event, raw=raw, status=status, route='sweep', cards=row.get('cards'), step=row['step'])
             except (Refused, OSError) as error:
                 gaps.append({'conversation': conversation, 'reason': str(error), 'offset': cursor['offset']})
                 break

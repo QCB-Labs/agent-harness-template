@@ -14,7 +14,7 @@ class BytesRef(Strict):
     sha256: Annotated[str, Field(pattern=r'^[0-9a-f]{64}$')]
 
 
-def _ingest(store, *, key, channel, source, event, status, route, raw=None, bytes_ref=None, cards=None, step=None):
+def _ingest(store, *, key, channel, source, event, status, route, raw=None, bytes_ref=None, cards=None, step=None, args=None):
     from .ingress import Request
     try:
         request = Request.model_validate(dict(key=key, channel=channel, source=source, event=event,
@@ -88,14 +88,14 @@ def _write_observation(store, *, channel, source, raw=None, bytes_ref=None, doma
     return {'id': record['id'], 'at': record['at']}
 
 
-def ingest(store, *, key, channel, source, event, status, route, raw=None, bytes_ref=None, cards=None, step=None):
+def ingest(store, *, key, channel, source, event, status, route, raw=None, bytes_ref=None, cards=None, step=None, args=None):
     with store.lock:
         if getattr(store, 'unhealthy', False):
             raise Refused('writer_unhealthy', 'Restart after durable recovery before writing.')
         from .capture_http import blocked
         if blocked(store):
             raise Refused('integrity_failed', 'Repair integrity findings first.')
-        input_body = dict(channel=channel, source=source, event=event, status=status, route=route, raw=raw, bytes_ref=bytes_ref, cards=cards, step=step)
+        input_body = dict(channel=channel, source=source, event=event, status=status, route=route, raw=raw, bytes_ref=bytes_ref, cards=cards, step=step, args=args)
         from .capture import rebuild
         before = {identifier: row['status'] for identifier, row in rebuild(store).items()}
         try:

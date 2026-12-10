@@ -57,6 +57,11 @@ def register(store, key, body):
         raise Refused('schema', 'A conversation cannot be reassigned.')
     rows[wake.conversation] = row
     atomic(Path(store.config.paths.state) / 'wakes.json', rows)
+    if wake.wake >= store.config.session.wake and (store.config.session.wake != wake.wake or store.config.session.session != wake.conversation):
+        store.config.session.wake = wake.wake
+        store.config.session.session = wake.conversation
+        if hasattr(store, 'wake_check'):
+            del store.wake_check
     return {'wake': wake.wake, 'conversation': wake.conversation}
 
 def blocked(store):
@@ -109,6 +114,9 @@ def install(server):
                             return JSONResponse({'failed_check': 'writer_unhealthy' if store.unhealthy else 'integrity_failed'}, status_code=503)
                         if not isinstance(body, dict) or 'key' in body:
                             return refusal(store, path, Refused('schema', 'Expected an object without key.'), None)
+                        target = body.pop('server_id', None)
+                        if target is not None and target != server.sessions.server_id:
+                            return refusal(store, path, Refused('wrong_install', 'Capture targets another installation.'), None)
                         if path == '/ingest':
                             from .observations import ingest
                             try:

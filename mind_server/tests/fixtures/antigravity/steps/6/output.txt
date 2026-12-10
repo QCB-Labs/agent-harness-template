@@ -1,0 +1,15 @@
+Created At: 2026-12-10T12:36:13Z
+Completed At: 2026-12-10T12:36:18Z
+Command exited with code 0.
+
+Command output:
+
+Name         Length Mode  
+----         ------ ----  
+.agents             d-----
+diagnostics         d-----
+dump_hook.py 2268   -a----
+echo_mcp.py  636    -a----
+README.md    2812   -a----
+
+
