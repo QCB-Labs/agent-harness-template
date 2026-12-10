@@ -626,3 +626,6 @@ A probe copy starts a new session/wake after the copied records, so a sealed
 source does not leave the probe shim permanently outside an open wake. The
 fixture verifies a copy of a sealed source, writes and captures in the copy,
 and checks that every source-ledger byte remains unchanged.
+
+## Astra's re-check of brief 76 - ignored tools (POE, 10 Dec)
+- test_unhooked_ignored_step_does_not_block_later_result failed before the fix (the reader waited for a hook on a configured ignore_tools step and never reached the later result; SCRATCH76/poe/ignored-fail.txt), then passed on 3.14 and 3.12.

@@ -37,7 +37,9 @@ def read(conversation, cursor, data, file, store, fallback=False):
                     tool = tool_name(calls[0])
                     output = Path(file).parent.parent / 'steps' / str(number) / 'output.txt'
                     raw = output.read_bytes().decode('utf-8') if output.exists() else row.get('content', '')
-                    if number not in hooks and not fallback and not tool.startswith('mind.'):
+                    # Mind calls and configured ignored tools land nothing, so never wait on their hook.
+                    if (number not in hooks and not fallback and not tool.startswith('mind.')
+                            and tool not in store.config.capture.ignore_tools):
                         break
                     event = hooks.get(number, dict(client='antigravity', conversation=conversation,
                                                    call='step-' + str(number), part=0))
