@@ -7,7 +7,7 @@ from .server_io import utc_now
 from .store import Refused
 from .state import ledger_rows
 
-TRANSITIONS = {'generated': {'delivered', 'unconfirmed'}, 'unconfirmed': {'delivered'}, 'missing_result': {'delivered', 'failed'}, 'delivered': set(), 'failed': set()}
+TRANSITIONS = {'generated': {'delivered', 'failed', 'unconfirmed'}, 'unconfirmed': {'delivered'}, 'missing_result': {'delivered', 'failed'}, 'delivered': set(), 'failed': set()}
 
 def payload_hash(data):
     try:
@@ -87,8 +87,11 @@ def capture(store, *, channel, source, event, status, route, raw, bytes_ref, car
             data = path.read_bytes()
         digest = payload_hash(data)
     group = store.event_index.get(key(event), [])
-    if status == 'missing_result' and group and not any(row['content'].get('missing') for row in group):
-        return {'id': next(row['id'] for row in group if not row['content'].get('missing')), 'outcome': 'duplicate'}, []
+    if route == 'hook' and group:
+        boundary = next((row for row in group if not row['content'].get('missing')), None)
+        if boundary is not None and status in ('missing_result', 'failed'):
+            changed = change_status(store, boundary, 'failed' if status == 'failed' else 'delivered', route)
+            return {'id': boundary['id'], 'outcome': 'status' if changed else 'duplicate'}, ([changed['id']] if changed else [])
     same = next((r for r in group if r['payload_hash'] == digest), None)
     if same:
         changed = change_status(store, same, status, route)

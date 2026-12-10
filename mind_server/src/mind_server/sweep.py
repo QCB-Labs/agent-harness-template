@@ -26,14 +26,14 @@ def read_fixture(conversation, cursor, data):
         offset += len(line)
     return steps, gaps
 
-def sweep(store, wake):
+def sweep(store, wake, *, conversation_only=None, fallback=False):
     config = store.config
     path = Path(config.paths.state) / 'cursors.json'
     cursors = json.loads(path.read_bytes()) if path.exists() else {}
     gaps = []
     changed_gaps = []
     for conversation, registration in mapping(store).items():
-        if registration['wake'] != wake:
+        if registration['wake'] != wake or (conversation_only is not None and conversation != conversation_only):
             continue
         file = (Path(config.capture.transcripts) / registration['transcript']).resolve()
         cursor = cursors.get(conversation, {'file': str(file), 'offset': 0, 'generation': 0})

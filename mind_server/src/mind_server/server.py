@@ -132,6 +132,20 @@ class MindServer(FastMCP):
         For absence, first recall the exact query; use its returned null_token and scope:
         mind.propose(kind="belief", record={"domain":["world"], "derived_from":[], "claim_type":"absence", "null_token":"<returned null_token>", "provenance":{"type":"inference", "source":{"kind":"self"}}, "content":{"statement":"No match in the named search", "space":{"ledgers":["observations"], "kinds":None, "since":None, "include_superseded":False}}})
         """
+        if self.config.capture.sweeper != 'none':
+            from .capture import rebuild
+            from .sweep import sweep
+            with self.store.lock:
+                records = rebuild(self.store)
+                conversations = set()
+                citations = record.get('derived_from', [])
+                for citation in citations if isinstance(citations, list) else []:
+                    identifier = citation.get('id') if isinstance(citation, dict) else citation
+                    row = records.get(identifier) if isinstance(identifier, str) else None
+                    if row and row['status'] == 'generated':
+                        conversations.add(row['event']['conversation'])
+                for conversation in conversations:
+                    sweep(self.store, self.config.session.wake, conversation_only=conversation)
         return propose(self.store, kind, record)
 
     def link(self, source: str, to: str, reason: str, type: object = None) -> dict:
