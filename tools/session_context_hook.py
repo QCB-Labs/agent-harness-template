@@ -146,7 +146,10 @@ def process(payload: object) -> dict[str, object]:
 
 def main() -> int:
     try:
-        payload = json.load(sys.stdin)
+        # The host sends UTF-8. Reading sys.stdin as text would decode it
+        # with the Windows code page and turn "—" into "â€”" in every
+        # argument this hook rewrites.
+        payload = json.loads(sys.stdin.buffer.read().decode("utf-8"))
         result = process(payload)
         sys.stdout.write(json.dumps(result))
         return 0

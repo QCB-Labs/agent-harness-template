@@ -354,12 +354,12 @@ def test_removal_shown_until_log_lands_even_if_count_save_fails(repo, monkeypatc
 def test_notice_remains_if_log_write_fails(repo, monkeypatch):
     raise_marker(repo)
     stop.lift(repo, 'Operator reason')
-    original = Path.write_text
+    original = h.stop_marker.atomic_write
     def write(path, *args, **kwargs):
         if path.name.startswith(scheme.load()['wake_id']['prefix']) and path.suffix == '.md':
             raise OSError('invented disk failure')
         return original(path, *args, **kwargs)
-    monkeypatch.setattr(Path, 'write_text', write)
+    monkeypatch.setattr(h.stop_marker, 'atomic_write', write)
     with pytest.raises(OSError):
         h.write_journal(content='Not landed')
     assert stop.notice_path(repo).exists()

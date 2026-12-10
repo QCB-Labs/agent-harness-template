@@ -17,6 +17,11 @@ import threading
 
 REFUSAL = "REFUSED — STOP.md is standing."
 CHECK_FAILURE = "REFUSED — STOP.md could not be checked."
+SEALED_REFUSAL = "REFUSED — a sealed probe session is running; the harness takes no writes until the operator ends it."
+SEALED_CHECK_FAILURE = "REFUSED — the sealed-session marker could not be checked."
+# Placed by the operator before a probe session and removed after it
+# Reads still work and are logged as "sealed".
+SEALED_MARKER = Path("memory") / "private" / "sealed-session"  # default scheme; sealed_present reads naming.json
 LOG_HEADER = """# Stop log
 
 Append-only record. `honoured` records a refused wake attempt or a session
@@ -72,6 +77,15 @@ def marker_present(root: Path) -> bool:
         # Check the ground too: an inaccessible/missing root is not clearance.
         if not stat.S_ISDIR(root.stat().st_mode):
             raise NotADirectoryError(root)
+        return False
+
+
+def sealed_present(root: Path) -> bool:
+    """True while the operator's sealed-session marker stands (lstat, as STOP.md)."""
+    try:
+        (root / _memory_dir(root) / "private" / "sealed-session").lstat()
+        return True
+    except FileNotFoundError:
         return False
 
 
@@ -292,6 +306,23 @@ def lift(root: Path, operator_reason: str, before=None) -> tuple[str, int]:
         return marker, count
 
 
+def refuse_when_sealed(root_getter):
+    """Guard the wake's own records (journal, recovery), which STOP.md
+    leaves open so a stopped wake can still record itself: a probe session
+    is not a wake and must not burn a wake number."""
+    def decorate(function):
+        @functools.wraps(function)
+        def guarded(*args, **kwargs):
+            try:
+                if sealed_present(root_getter()):
+                    return SEALED_REFUSAL
+            except (OSError, ValueError):
+                return SEALED_CHECK_FAILURE
+            return function(*args, **kwargs)
+        return guarded
+    return decorate
+
+
 def refuse_when_stopped(root_getter, *, structured: bool = False, call: str | None = None, one_sentence: bool = False):
     """Guard writes before phase, private context, validation or outbound work."""
     def decorate(function):
@@ -301,10 +332,18 @@ def refuse_when_stopped(root_getter, *, structured: bool = False, call: str | No
                 refusal = REFUSAL if marker_present(root_getter()) else None
             except (OSError, ValueError):
                 refusal = CHECK_FAILURE
+            if refusal is None:
+                try:
+                    refusal = SEALED_REFUSAL if sealed_present(root_getter()) else None
+                except (OSError, ValueError):
+                    refusal = SEALED_CHECK_FAILURE
             if refusal:
                 if call is not None:
                     tool = call.split("(", 1)[0]
-                    fact = "STOP.md is set." if refusal == REFUSAL else "The stop marker could not be checked."
+                    fact = {REFUSAL: "STOP.md is set.",
+                            SEALED_REFUSAL: "A sealed probe session is running.",
+                            SEALED_CHECK_FAILURE: "The sealed-session marker could not be checked."}.get(
+                                refusal, "The stop marker could not be checked.")
                     refusal = (f"{tool} REFUSED: nothing was changed because {fact.rstrip('.')}; call {call}."
                                if one_sentence else f"{tool} REFUSED: nothing was changed. {fact} Call {call}.")
                 if structured and function.__name__ == "commit_wake":

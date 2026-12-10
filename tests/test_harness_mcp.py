@@ -321,14 +321,14 @@ def test_write_journal_sends_nothing_when_final_write_fails(
     monkeypatch.setattr(
         harness_mcp, "_send_email", lambda subject, body: sent.append((subject, body)) or True
     )
-    original_write_text = Path.write_text
+    original_write_text = harness_mcp.stop_marker.atomic_write
 
     def fail_final_write(self: Path, *args: object, **kwargs: object) -> int:
         if self.name.startswith(names.load()["wake_id"]["prefix"]):
             raise OSError("disk full")
         return original_write_text(self, *args, **kwargs)
 
-    monkeypatch.setattr(Path, "write_text", fail_final_write)
+    monkeypatch.setattr(harness_mcp.stop_marker, "atomic_write", fail_final_write)
 
     with pytest.raises(OSError):
         harness_mcp.write_journal("Entry")
@@ -336,7 +336,7 @@ def test_write_journal_sends_nothing_when_final_write_fails(
     assert sent == []
 
 
-def test_write_journal_uses_collision_suffixes(
+def test_write_journal_skips_already_filed_wake_numbers(
     isolated_repo: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -354,7 +354,9 @@ def test_write_journal_uses_collision_suffixes(
 
     result_path = harness_mcp.write_journal("Collision entry").splitlines()[0]
 
-    assert result_path == f"2026-09/{base}-c.md"
+    assert result_path == f"2026-09/{names.wake_id(2)}-2026-09-01.md"
+    assert (month_dir / f"{base}.md").read_text(encoding="utf-8") == "existing"
+    assert (month_dir / f"{base}-b.md").read_text(encoding="utf-8") == "existing b"
     assert (journal_dir / result_path).read_text(encoding="utf-8") == "Collision entry"
 
 
@@ -367,14 +369,14 @@ def test_write_journal_leaves_recovery_when_final_write_fails(
     budget_path = isolated_repo / "budget.json"
     budget_path.write_text(json.dumps({"wake_count": 0}), encoding="utf-8")
 
-    original_write_text = Path.write_text
+    original_write_text = harness_mcp.stop_marker.atomic_write
 
     def fail_final_write(path: Path, data: str, *args, **kwargs):
         if path.name.startswith(f"{names.wake_id(1)}-"):
             raise OSError("simulated final write failure")
         return original_write_text(path, data, *args, **kwargs)
 
-    monkeypatch.setattr(Path, "write_text", fail_final_write)
+    monkeypatch.setattr(harness_mcp.stop_marker, "atomic_write", fail_final_write)
 
     with pytest.raises(OSError, match="simulated final write failure"):
         harness_mcp.write_journal("Crash-safe entry")
@@ -1631,16 +1633,16 @@ def test_crash_dump_survives_a_failed_write_and_can_then_be_filed(
     monkeypatch.setattr(harness_mcp, "_utc_now", lambda: FIXED_NOW)
     journal_dir = isolated_repo / names.rel("journal")
     journal_dir.mkdir(parents=True)
-    real_write_text = Path.write_text
+    real_write_text = harness_mcp.stop_marker.atomic_write
     calls = {"n": 0}
 
     def failing_write_text(self, data, *args, **kwargs):
         calls["n"] += 1
-        if calls["n"] == 2:  # the real journal write, after the dump
+        if self.name.startswith(names.load()["wake_id"]["prefix"]):  # fail the atomic journal write
             raise OSError("disk vanished mid-write")
         return real_write_text(self, data, *args, **kwargs)
 
-    monkeypatch.setattr(Path, "write_text", failing_write_text)
+    monkeypatch.setattr(harness_mcp.stop_marker, "atomic_write", failing_write_text)
     with pytest.raises(OSError):
         harness_mcp.write_journal("An entry that did not survive")
     monkeypatch.undo()
