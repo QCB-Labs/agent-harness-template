@@ -7,7 +7,7 @@ from .config import load_config
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--config', required=True)
-    parser.add_argument('command', nargs='?', choices=['check', 'gaps', 'status', 'backup', 'verify-backup', 'restore', 'pin-foundation', 'accept-findings', 'add-ingest-key', 'register-agent-key'])
+    parser.add_argument('command', nargs='?', choices=['check', 'gaps', 'status', 'backup', 'verify-backup', 'restore', 'probe-copy', 'pin-foundation', 'accept-findings', 'add-ingest-key', 'register-agent-key'])
     parser.add_argument('name', nargs='?')
     parser.add_argument('target', nargs='?')
     parser.add_argument('--replace', action='store_true')
@@ -53,14 +53,19 @@ def main():
         except (OSError, ValueError) as error:
             parser.error(str(error))
         return
-    if args.command in ('check', 'gaps', 'status', 'backup', 'verify-backup', 'restore'):
+    if args.command in ('check', 'gaps', 'status', 'backup', 'verify-backup', 'restore', 'probe-copy'):
         from pathlib import Path
         from .writer import WriterLock
         from . import offline
         try:
             with WriterLock(Path(config.paths.ledgers) / config.agent):
                 code = 0
-                if args.command == 'check':
+                if args.command == 'probe-copy':
+                    if not args.name:
+                        raise ValueError('probe-copy requires a target folder')
+                    from .probes import probe_copy
+                    output = probe_copy(config, args.config, args.name)
+                elif args.command == 'check':
                     output = offline.scan(config)[0]
                     code = 0 if output['passed'] else 1
                 elif args.command == 'gaps':
