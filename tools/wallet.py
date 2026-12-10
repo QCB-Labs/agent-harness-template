@@ -57,6 +57,18 @@ def circle_command():
     return shutil.which("circle") or "circle"
 
 
+def _run_utf8(cmd, timeout):
+    # Decode in the calling thread: Windows subprocess text reader threads
+    # can swallow a UnicodeDecodeError and return missing output instead.
+    result = subprocess.run(cmd, capture_output=True, text=False, timeout=timeout,
+                            stdin=subprocess.DEVNULL)
+    for stream in ('stdout', 'stderr'):
+        value = getattr(result, stream)
+        if isinstance(value, bytes):
+            setattr(result, stream, value.decode('utf-8'))
+    return result
+
+
 def transfer_token(recipient, amount, token, payer, idempotency_key, timeout=180):
     """Send `amount` of the ERC-20 `token` from the agent wallet, once.
 
@@ -74,7 +86,7 @@ def transfer_token(recipient, amount, token, payer, idempotency_key, timeout=180
         "--idempotency-key", idempotency_key,
         "--output", "json",
     ]
-    return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    return _run_utf8(cmd, timeout)
 
 
 def wallet_session_ok():
@@ -84,9 +96,7 @@ def wallet_session_ok():
     expired token, or unreadable output -> False (fail closed).
     """
     try:
-        r = subprocess.run(
-            [circle_command(), "wallet", "status", "--output", "json"],
-            capture_output=True, text=True, timeout=30)
+        r = _run_utf8([circle_command(), "wallet", "status", "--output", "json"], 30)
     except Exception:
         return False
     if r.returncode != 0:

@@ -148,13 +148,21 @@ def _note_body(note_id: int, deadline: float) -> str | None:
 
 def bodies(ids: list[int], deadline: float) -> dict[int, str | None]:
     """Bodies for *ids*, from the cache while fresh, fetched otherwise."""
+    ids = list(dict.fromkeys(ids))
     now = time.monotonic()
     with _lock:
         fresh = {i: _cache[i][1] for i in ids if i in _cache and now - _cache[i][0] < CACHE_SECONDS}
     missing = [i for i in ids if i not in fresh]
     if missing:
         pool = ThreadPoolExecutor(max_workers=_WORKERS)
-        futures = {pool.submit(_note_body, i, deadline): i for i in missing}
+        def fetch_and_cache(i):
+            value = _note_body(i, deadline)
+            # Retain successes even when another request fails first and the
+            # caller stops waiting. Failed notes remain eligible for retry.
+            with _lock:
+                _cache[i] = (time.monotonic(), value)
+            return value
+        futures = {pool.submit(fetch_and_cache, i): i for i in missing}
         done, pending = wait(futures, timeout=max(0.0, deadline - time.monotonic()),
                              return_when=FIRST_EXCEPTION)
         pool.shutdown(wait=False, cancel_futures=True)

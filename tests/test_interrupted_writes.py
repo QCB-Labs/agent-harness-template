@@ -101,16 +101,16 @@ def test_wake_numbers_follow_budget_without_reusing_or_skipping(disk,shape):
 
 
 def test_failed_log_write_leaves_dump_and_does_not_burn_number(disk,monkeypatch):
-    root=disk['root'];old=Path.write_text
-    def bad(self,*args,**kw):
-        if self.name.startswith(names.wake_id(101)+'-'):
-            self.write_bytes(b'partial invented log');raise OSError('invented interrupted journal write')
-        return old(self,*args,**kw)
-    monkeypatch.setattr(Path,'write_text',bad)
+    root=disk['root'];old=h.stop_marker.atomic_write
+    def bad(path,data):
+        if path.name.startswith(names.wake_id(101)+'-'):
+            raise OSError('invented interrupted journal write')
+        return old(path,data)
+    monkeypatch.setattr(h.stop_marker,'atomic_write',bad)
     with pytest.raises(OSError,match='interrupted'):h.write_journal('Invented lost-session text')
     assert json.loads((root/'budget.json').read_text())['wake_count']==100
     assert 'Invented lost-session text' in h.recover_unrecorded()
-    monkeypatch.setattr(Path,'write_text',old)
+    monkeypatch.setattr(h.stop_marker,'atomic_write',old)
     filename=next((root/names.rel('journal')).glob('_UNRECORDED-*.md')).name
     filed=h.file_unrecorded(filename)
     assert (root/names.rel('journal')/filed).read_text()=='Invented lost-session text'
@@ -162,7 +162,6 @@ def test_mail_exception_keeps_log_and_persisted_number(disk,monkeypatch):
     assert json.loads((disk['root']/'budget.json').read_text())['wake_count']==101
     assert h.recover_unrecorded()=='(no unrecorded entries)'
 
-@pytest.mark.xfail(strict=True,reason='Journal is written and dump removed before budget persistence; a failed save can reuse the wake number.')
 def test_interrupted_budget_save_cannot_reuse_a_filed_wake_number(disk,monkeypatch):
     save=h._save_budget
     def fail_save(data):raise OSError('invented interrupted budget save')

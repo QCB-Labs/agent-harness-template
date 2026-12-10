@@ -188,3 +188,58 @@ def test_tracked_hook_commits_clean_memory_without_the_suite(repo, monkeypatch):
                  "commit", "-m", "Store fixture memory")
     assert b"memory-only commit: privacy checks passed" in result.stdout + result.stderr
     assert b"Running tests" not in result.stdout + result.stderr
+
+
+# Email addresses: only lines the commit adds, addresses only, never message IDs.
+# Every address here is invented, on a reserved domain.
+LOG = fixture_name("records/log.md")
+CARDS = fixture_name("records/cards/cards.jsonl")
+
+def test_an_added_address_is_refused_without_showing_it(repo, capsys):
+    stage(LOG, "clean\nwrote to someone@site.invalid today\n")
+    assert commit_scope.main() == 1
+    out = capsys.readouterr().out
+    assert f"{LOG}:2: email address" in out
+    assert "someone@" not in out
+
+
+def test_an_old_address_does_not_block_a_new_line(repo, capsys):
+    stage(LOG, "old@site.invalid\n")
+    commit()
+    stage(LOG, "old@site.invalid\nnew clean line\n")
+    assert commit_scope.main() == 0
+
+
+def test_an_address_on_a_changed_line_is_refused(repo, capsys):
+    stage(LOG, "first\nsecond\n")
+    commit()
+    stage(LOG, "first\nsecond, from someone@site.invalid\n")
+    assert commit_scope.main() == 1
+    assert f"{LOG}:2: email address" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("line", [
+    'reply (`message_id: "<CAB+5PVQx7Ab2cDeFg=Hi9@mail.site.invalid>"`)\n',
+    'Message `<20261123101500.ABCDEF123456@mx.site.invalid>`\n',
+    '{"text": "message_id: \\"<CAB+5PVQx7Ab2cDeFg=Hi9@mail.site.invalid>\\""}\n',
+])
+def test_message_ids_are_not_addresses(repo, capsys, line):
+    stage(CARDS, line)
+    assert commit_scope.main() == 0
+
+
+@pytest.mark.parametrize("line", [
+    "From: Some One <someone@site.invalid>\n",
+    "<first.last.longname@site.invalid>\n",
+])
+def test_an_address_in_brackets_is_still_an_address(repo, capsys, line):
+    stage(LOG, line)
+    assert commit_scope.main() == 1
+
+
+@pytest.mark.parametrize("line", [
+    "someone@example.com\n",
+])
+def test_allowed_addresses_pass(repo, capsys, line):
+    stage(LOG, line)
+    assert commit_scope.main() == 0

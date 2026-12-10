@@ -1153,8 +1153,35 @@ def recut_file(repo_root: Path, naming_path: Path, patterns_path: Path, logical:
         }
         removed_keys.update(keyed)
         keyed = removed_keys
-        for supplied, wake, created_at, origin, role in full_prepared:
-            old = keyed.pop(origin["key"], None)
+        # Reserve unchanged pieces before key fallback can consume their IDs.
+        # Repeated heading/entry keys acquire occurrence suffixes; those suffixes
+        # are positions, not ownership. Match ties in source order.
+        pool = sorted(keyed.values(), key=lambda c: c["origin"]["order"])
+        def base(key, text):
+            if logical == "threads" and key.startswith("entry:"):
+                # The wake number is part of the base, not an occurrence.
+                return re.match(r"entry:\d{4}-\d{2}-\d{2}-\d+", key).group()
+            if key.startswith("entry:"):
+                return re.match(r"entry:\d{4}-\d{2}-\d{2}", key).group()
+            heading = re.match(r"## +([^\r\n]*)", text)
+            if heading:
+                return re.sub(r"-+", "-", "".join(
+                    ch if ch.isalnum() else "-" for ch in heading.group(1).strip().lower()))
+            return "header"
+        partners = {}
+        taken = set()
+        for index, (supplied, _, _, origin, _) in enumerate(full_prepared):
+            old = next((c for c in pool if c["id"] not in taken
+                        and base(c["origin"]["key"], c["text"]) == base(origin["key"], supplied["text"])
+                        and c["text"] == supplied["text"]), None)
+            if old is not None:
+                partners[index] = old
+                taken.add(old["id"])
+        keyed = {key: c for key, c in keyed.items() if c["id"] not in taken}
+        for index, (supplied, wake, created_at, origin, role) in enumerate(full_prepared):
+            old = partners.get(index)
+            if old is None:
+                old = keyed.pop(origin["key"], None)
             if old is None:
                 card = store.write(supplied, wake=wake, source="self", channel="migration", origin=origin, created_at=created_at, role=role)
                 result["new"].append(card["id"])

@@ -181,7 +181,13 @@ def test_one_failed_body_refuses_the_whole_answer(city):
     assert r["status"] == "UNAVAILABLE" and "nothing was counted" in r["reason"]
 
 
-def test_good_bodies_are_kept_after_a_failure(city):
+def test_good_bodies_are_kept_after_a_failure(city, monkeypatch):
+    # Finish every request before inspecting the failure: no worker is left
+    # racing the second read, and every successful body must remain cached.
+    from concurrent.futures import ALL_COMPLETED
+    real_wait = my_record.wait
+    monkeypatch.setattr(my_record, "wait", lambda futures, **kw:
+                        real_wait(futures, timeout=kw["timeout"], return_when=ALL_COMPLETED))
     city.broken = {3}
     harness_mcp.read_my_record(word="hop")
     city.broken = set()
@@ -191,7 +197,7 @@ def test_good_bodies_are_kept_after_a_failure(city):
     # Note 3 failed and is fetched again; bodies that arrived are not. A fetch
     # cancelled by the failure may be retried too.
     refetched = [c[0] for c in city.calls_to("/api/note/")]
-    assert "/api/note/3" in refetched and len(refetched) < 4
+    assert refetched == ["/api/note/3"]
 
 
 def test_gone_note_is_reported_not_counted(city):
@@ -337,3 +343,22 @@ def test_notes_the_city_left_out_are_reported(city):
 def test_timing_has_no_context_lookups(city):
     harness_mcp.read_my_record(timing=True)
     assert city.calls_to("/api/search") == [] and city.calls_to("/api/place/") == []
+
+
+def test_bodies_completing_after_wait_are_not_refetched(city, monkeypatch):
+    from concurrent.futures import ALL_COMPLETED
+    real_wait = my_record.wait
+    def failure_snapshot(futures, **kwargs):
+        # Model wait's snapshot followed by pending requests finishing before
+        # shutdown/cache collection. No timing or fetch order assumptions.
+        done, pending = real_wait(futures, timeout=kwargs["timeout"], return_when=ALL_COMPLETED)
+        late = {f for f in done if not f.exception() and f.result() in {BODIES[2], BODIES[4]}}
+        return done - late, late
+    monkeypatch.setattr(my_record, "wait", failure_snapshot)
+    city.broken = {3}
+    harness_mcp.read_my_record(word="hop")
+    city.broken.clear()
+    city.calls.clear()
+    monkeypatch.setattr(my_record, "wait", real_wait)
+    assert harness_mcp.read_my_record(word="hop")["notes_read"] == 4
+    assert [c[0] for c in city.calls_to("/api/note/")] == ["/api/note/3"]

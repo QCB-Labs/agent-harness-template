@@ -105,15 +105,64 @@ def _bind_host_conversation_id(fn):
         return fn(*args, **kwargs)
     return wrapper
 
-_file_locks: dict[str, threading.Lock] = {}
+LOCK_WAIT_SECONDS = 20.0
+
+
+class LockBusy(RuntimeError):
+    """A named lock stayed held past LOCK_WAIT_SECONDS."""
+
+
+class _TimedLock:
+    """A named lock that gives up after LOCK_WAIT_SECONDS instead of hanging.
+
+    It remembers which tool holds it, so a stall names the culprit.
+    """
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+        self._lock = threading.Lock()
+        self.holder: str | None = None
+        self.since: float | None = None
+
+    def acquire(self, blocking: bool = True, timeout: float = -1) -> bool:
+        caller = sys._getframe(1).f_code.co_name
+        got = self._lock.acquire(blocking, timeout) if blocking else self._lock.acquire(False)
+        if got:
+            self.holder, self.since = caller, time.monotonic()
+        return got
+
+    def release(self) -> None:
+        self.holder, self.since = None, None
+        self._lock.release()
+
+    def locked(self) -> bool:
+        return self._lock.locked()
+
+    def __enter__(self):
+        caller = sys._getframe(1).f_code.co_name
+        if not self._lock.acquire(timeout=LOCK_WAIT_SECONDS):
+            held = time.monotonic() - self.since if self.since is not None else 0.0
+            message = (f"busy: the '{self.name}' lock is held by {self.holder or 'unknown'} "
+                       f"for {held:.0f} s; try again in a minute")
+            print(f"[harness] {message} (wanted by {caller})", file=sys.stderr)
+            raise LockBusy(message)
+        self.holder, self.since = caller, time.monotonic()
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        self.release()
+        return False
+
+
+_file_locks: dict[str, _TimedLock] = {}
 _file_locks_guard = threading.Lock()
 
 
-def _file_lock(name: str) -> threading.Lock:
+def _file_lock(name: str) -> _TimedLock:
     """Return a named lock, creating one on first access."""
     with _file_locks_guard:
         if name not in _file_locks:
-            _file_locks[name] = threading.Lock()
+            _file_locks[name] = _TimedLock(name)
         return _file_locks[name]
 
 
@@ -1083,6 +1132,7 @@ def update_last_seen(feed: str, last_id: int | str) -> str:
 
 
 @mcp.tool(name=names.tool("write_journal"))
+@stop_marker.refuse_when_sealed(lambda: REPO)
 @_bind_host_conversation_id
 def write_journal(content: str, conversation_id: HostConversationId = None) -> str:
     """Write a crash-safe journal entry with wake number and return its path."""
@@ -1106,7 +1156,16 @@ def write_journal(content: str, conversation_id: HostConversationId = None) -> s
     # Crash-safe: write recovery file first
     stamp = now.strftime("%Y-%m-%d-%H%M%S")
     recovery_path = journal_dir / f"{UNRECORDED_PREFIX}{stamp}.md"
-    recovery_path.write_text(content, encoding="utf-8")
+    # A retry in the same second must retain the earlier recovery text.
+    suffix = 0
+    while True:
+        try:
+            with recovery_path.open('x', encoding='utf-8') as handle:
+                handle.write(content)
+            break
+        except FileExistsError:
+            suffix += 1
+            recovery_path = journal_dir / f"{UNRECORDED_PREFIX}{stamp}-{suffix}.md"
 
     # The number, the file name, the write and the new count happen under one
     # lock held across processes, so two sessions can't take the same number.
@@ -1115,6 +1174,17 @@ def write_journal(content: str, conversation_id: HostConversationId = None) -> s
     with stop_marker.stop_lock(REPO):
         budget = _journal_budget()
         wake_count = budget.get("wake_count", 0) + 1
+        # An atomically filed log can outlive a failed budget save.
+        # Reserve its number across retries and month boundaries.
+        wake_format = names.load()["wake_id"]
+        filed_pattern = re.compile(re.escape(wake_format["prefix"]) + r"(\d+)-.*\.md")
+        filed_numbers = set()
+        for filed in journal_dir.rglob("*.md"):
+            match = filed_pattern.fullmatch(filed.name)
+            if match:
+                filed_numbers.add(int(match.group(1)))
+        while wake_count in filed_numbers:
+            wake_count += 1
         base_name = f"{names.wake_id(wake_count)}-{now.strftime('%Y-%m-%d')}"
         journal_path = month_dir / f"{base_name}.md"
         suffix_number = 1
@@ -1122,7 +1192,7 @@ def write_journal(content: str, conversation_id: HostConversationId = None) -> s
             suffix = chr(ord("a") + suffix_number)
             journal_path = month_dir / f"{base_name}-{suffix}.md"
             suffix_number += 1
-        journal_path.write_text(content, encoding="utf-8")
+        stop_marker.atomic_write(journal_path, content.encode("utf-8"))
         stop_marker.clear_notice(REPO)
         budget["wake_count"] = wake_count
         _save_budget(budget)

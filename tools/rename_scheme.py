@@ -117,7 +117,8 @@ def check_not_woken(repo: Path, current: dict) -> None:
 def check_git_clean(repo: Path) -> str:
     if not (repo / ".git").exists():
         return "no Git repository here: relying on the backup only"
-    result = subprocess.run(["git", "status", "--porcelain"], cwd=repo, capture_output=True, text=True)
+    result = subprocess.run(["git", "status", "--porcelain"], cwd=repo, capture_output=True, text=True,
+                            stdin=subprocess.DEVNULL)
     if result.returncode != 0:
         raise RenameRefused("could not run git status")
     if result.stdout.strip():
@@ -261,7 +262,7 @@ def run_tests(repo: Path) -> bool:
     cmd = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider"]
     if not (repo / ".git").exists():
         cmd += ["--deselect", "tests/test_secret_hygiene.py"]
-    return subprocess.run(cmd, cwd=repo).returncode == 0
+    return subprocess.run(cmd, cwd=repo, stdin=subprocess.DEVNULL).returncode == 0
 
 
 def rename(repo: Path, target_path: Path, assume_yes: bool = False, skip_tests: bool = False,

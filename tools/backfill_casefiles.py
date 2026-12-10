@@ -30,7 +30,8 @@ FOLDERS = {
 
 def _git(root: Path, *args: str) -> str:
     return subprocess.run(["git", *args], cwd=root, check=True,
-                          capture_output=True, text=True, encoding="utf-8").stdout
+                          capture_output=True, text=True, encoding="utf-8",
+                          stdin=subprocess.DEVNULL).stdout
 
 
 def _source(rel: str) -> tuple[str, str] | None:
