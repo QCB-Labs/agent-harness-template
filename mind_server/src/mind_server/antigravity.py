@@ -23,6 +23,7 @@ def read(conversation, cursor, data, file, store, fallback=False):
     records = rebuild(store)
     hooks = {row.get('step'): row['event'] for row in records.values()
              if row['event']['conversation'] == conversation}
+    pending = []  # the latest planner step's calls whose results haven't been met yet
     for line in data.splitlines(keepends=True):
         if not line.endswith(b'\n'):
             break
@@ -30,24 +31,26 @@ def read(conversation, cursor, data, file, store, fallback=False):
         try:
             row = json.loads(line)
             number = row['step_index']
-            if end > cursor['offset'] and row['type'] == 'GENERIC':
-                planner = previous.get(number - 1, {})
-                calls = planner.get('tool_calls', [])
-                if planner.get('type') == 'PLANNER_RESPONSE' and len(calls) == 1:
-                    tool = tool_name(calls[0])
-                    output = Path(file).parent.parent / 'steps' / str(number) / 'output.txt'
-                    raw = output.read_bytes().decode('utf-8') if output.exists() else row.get('content', '')
-                    # Mind calls and configured ignored tools land nothing, so never wait on their hook.
-                    if (number not in hooks and not fallback and not tool.startswith('mind.')
-                            and tool not in store.config.capture.ignore_tools):
-                        break
-                    event = hooks.get(number, dict(client='antigravity', conversation=conversation,
-                                                   call='step-' + str(number), part=0))
-                    item = dict(step=number, call=event['call'], tool=tool, result=strip_times(raw),
-                                client='antigravity', part=event['part'])
-                    if row.get('status') in ('ERROR', 'FAILED', 'CANCELLED'):
-                        item['error'] = item.pop('result')
-                    steps.append((item, end))
+            if row['type'] == 'PLANNER_RESPONSE':
+                # A planner step with k calls owns the next k GENERIC steps, in call order
+                # (rehearsal 1: two calls at step 7, results at steps 8 and 9).
+                pending = list(row.get('tool_calls') or [])
+            call = pending.pop(0) if row['type'] == 'GENERIC' and pending else None
+            if end > cursor['offset'] and call is not None:
+                tool = tool_name(call)
+                output = Path(file).parent.parent / 'steps' / str(number) / 'output.txt'
+                raw = output.read_bytes().decode('utf-8') if output.exists() else row.get('content', '')
+                # Mind calls and configured ignored tools land nothing, so never wait on their hook.
+                if (number not in hooks and not fallback and not tool.startswith('mind.')
+                        and tool not in store.config.capture.ignore_tools):
+                    break
+                event = hooks.get(number, dict(client='antigravity', conversation=conversation,
+                                               call='step-' + str(number), part=0))
+                item = dict(step=number, call=event['call'], tool=tool, result=strip_times(raw),
+                            client='antigravity', part=event['part'])
+                if row.get('status') in ('ERROR', 'FAILED', 'CANCELLED'):
+                    item['error'] = item.pop('result')
+                steps.append((item, end))
             previous[number] = row
         except (ValueError, KeyError, TypeError):
             gaps.append(dict(conversation=conversation, reason='invalid_step', offset=offset))
