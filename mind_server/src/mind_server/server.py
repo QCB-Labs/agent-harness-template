@@ -111,6 +111,12 @@ class MindServer(FastMCP):
 
     def seal(self, keep: list[dict], learned: str, not_owed: str,
              checked: str | None = None, emergency: bool = False) -> dict:
+        """Seal after capture drains. keep entries have {"kind":"thread" or "episode", "record":...}.
+        A thread record needs domain, derived_from, provenance and content with question,
+        closes_when and default_if_untouched; an episode content has text and cites percepts.
+        mind.seal(keep=[], learned="Learned from this wake", not_owed="NONE", checked="Reviewed open commitments")
+        NONE requires a nonempty checked description.
+        """
         from .sealing import seal
         return seal(self.store, keep, learned, not_owed, checked, emergency)
 
@@ -120,6 +126,12 @@ class MindServer(FastMCP):
                       raw=raw, bytes_ref=bytes_ref, domain=domain)
 
     def propose(self, kind: Kind, record: dict) -> dict:
+        """Record a percept citing observations, then a belief citing percepts.
+        mind.propose(kind="percept", record={"domain":["world"], "derived_from":["<observation id>"], "provenance":{"type":"interpretation", "source":{"kind":"self"}}, "content":{"reading":"What I take it to say"}})
+        mind.propose(kind="belief", record={"domain":["world"], "derived_from":["<percept id>"], "provenance":{"type":"inference", "source":{"kind":"self"}}, "content":{"statement":"What follows"}})
+        For absence, first recall the exact query; use its returned null_token and scope:
+        mind.propose(kind="belief", record={"domain":["world"], "derived_from":[], "claim_type":"absence", "null_token":"<returned null_token>", "provenance":{"type":"inference", "source":{"kind":"self"}}, "content":{"statement":"No match in the named search", "space":{"ledgers":["observations"], "kinds":None, "since":None, "include_superseded":False}}})
+        """
         return propose(self.store, kind, record)
 
     def link(self, source: str, to: str, reason: str, type: object = None) -> dict:
@@ -145,6 +157,9 @@ class MindServer(FastMCP):
         return read_blob(self.store, observation_id, offset, length)
 
     def recent_observations(self, limit: int = 20) -> dict:
+        if self.config.capture.sweeper != 'none':
+            from .sweep import sweep
+            sweep(self.store, self.config.session.wake)
         return recent_observations(self.store, limit)
 
     def whoami(self) -> dict:
