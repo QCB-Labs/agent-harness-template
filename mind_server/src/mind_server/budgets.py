@@ -48,10 +48,27 @@ def visible(store, record):
     return record
 
 
-def schema_reason(error):
-    """Only location and schema expectation; never render the supplied instance."""
+def _names(names):
+    return ', '.join(repr(str(n)[:40]) for n in names)
+
+
+def schema_reason(error, arguments=None, schema=None):
+    """Only location, argument names and schema expectation; never render a supplied value.
+
+    With the tool's own schema and the arguments given, a top-level mistake names the
+    unknown or missing argument and the names the tool takes (brief 77 fix 4).
+    """
     if hasattr(error, 'absolute_path'):
         path = '.'.join(map(str, error.absolute_path)) or '$'
+        if schema is not None and isinstance(arguments, dict) and not error.absolute_path:
+            accepted = sorted((schema.get('properties') or {}).keys())
+            unknown = [name for name in arguments if name not in accepted]
+            missing = [name for name in schema.get('required') or [] if name not in arguments]
+            takes = f'; this tool takes: {", ".join(accepted)}' if accepted else ''
+            if unknown:
+                return f'unknown argument {_names(unknown)}{takes}'[:300]
+            if missing:
+                return f'missing required argument {_names(missing)}{takes}'[:300]
         expected = error.schema.get('type', error.validator)
         return f'{path}: expected {expected}'[:300]
     if hasattr(error, 'errors'):

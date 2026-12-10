@@ -351,7 +351,7 @@ class MindServer(FastMCP):
                 if name == 'propose':
                     landed.extend(link['id'] for link in all_records(self.store)[1] if link['from'] == result['id'])
         except ValidationError as error:
-            result, identifier = self.store.refusal(name, Refused('schema', schema_reason(error)))
+            result, identifier = self.store.refusal(name, Refused('schema', schema_reason(error, arguments, schema)))
             refused.append(identifier)
         except Refused as error:
             from .wake import soft
