@@ -67,7 +67,7 @@ async def test_wrong_install_capture_refused(config):
                 server_id='other-install', channel='tool:fixture.read', source={'kind':'site'},
                 event=dict(client='antigravity', conversation='probe', call='1', part=0),
                 status='delivered', raw='leak', route='hook'))
-            assert result.json()['failed_check'] == 'wrong_install'
+            assert result.json()['failed_check'] == 'wrong_server'
             assert not rebuild(server.store)
     finally:
         server.store.close()

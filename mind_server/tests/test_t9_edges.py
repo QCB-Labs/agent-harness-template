@@ -56,7 +56,7 @@ async def test_refused_transition_wire_shape(config):
     try:
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=server.streamable_http_app()),base_url='http://test') as client:
             for raw, expected in [('payload',first),('variant',variant)]:
-                request=body(status='generated',raw=raw); request.pop('key')
+                request=body(status='generated',raw=raw); request.pop('key'); request['server_id']=server.sessions.server_id
                 result=await client.post('/ingest',json=request,headers={'Authorization':'Bearer '+token})
                 assert result.json()['id']==expected['id']
                 assert result.json()['outcome']=='refused_transition'
@@ -69,7 +69,7 @@ async def test_seal_waits_for_http_body(config):
     import asyncio
     from mind_server.capture_http import add_key
     server=MindServer(config); token=add_key(config,'test'); started=asyncio.Event(); release=asyncio.Event()
-    request=body(); request.pop('key'); data=json.dumps(request).encode()
+    request=body(); request.pop('key'); request['server_id']=server.sessions.server_id; data=json.dumps(request).encode()
     async def content():
         yield data[:10]
         started.set()

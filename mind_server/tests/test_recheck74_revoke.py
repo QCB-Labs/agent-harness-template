@@ -120,7 +120,7 @@ async def test_other_caller_and_ingest_survive(config):
         entered=asyncio.Event(); release=asyncio.Event()
         async def body():
             entered.set(); await release.wait()
-            yield json.dumps(dict(channel='tool:fixture.read',source={'kind':'site'},event=dict(client='fixture',conversation='c',call='one',part=0),raw='capture',status='delivered',route='hook')).encode()
+            yield json.dumps(dict(server_id=s.sessions.server_id,channel='tool:fixture.read',source={'kind':'site'},event=dict(client='fixture',conversation='c',call='one',part=0),raw='capture',status='delivered',route='hook')).encode()
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),base_url='http://127.0.0.1:8000') as c:
             ingest=asyncio.create_task(c.post('/ingest',headers={'Authorization':'Bearer '+ingest_key},content=body()))
             await entered.wait()

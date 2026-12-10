@@ -80,7 +80,7 @@ def install(server):
     def refusal(store, path, failure, body):
         result, identifier = store.refusal(path, failure)
         store.audit(dict(at=utc_now(), call=path, input=body, output=result, landed=[], refused=[identifier]))
-        return JSONResponse(result, status_code=403 if failure.check == 'ingest_not_allowed' else 400)
+        return JSONResponse(result, status_code=403 if failure.check in ('ingest_not_allowed', 'wrong_server') else 400)
 
     for path in ('/ingest', '/wake'):
         def endpoint_for(path):
@@ -115,8 +115,8 @@ def install(server):
                         if not isinstance(body, dict) or 'key' in body:
                             return refusal(store, path, Refused('schema', 'Expected an object without key.'), None)
                         target = body.pop('server_id', None)
-                        if target is not None and target != server.sessions.server_id:
-                            return refusal(store, path, Refused('wrong_install', 'Capture targets another installation.'), None)
+                        if target != server.sessions.server_id:
+                            return refusal(store, path, Refused('wrong_server', 'Capture requires this installation server_id.'), None)
                         if path == '/ingest':
                             from .observations import ingest
                             try:

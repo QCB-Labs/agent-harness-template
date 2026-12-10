@@ -30,7 +30,7 @@ async def test_capture_http(config, case):
     if case == 'integrity': server.store.integrity_failed=True; expected=503
     try:
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test') as client:
-            result=await client.post(path, json=body, headers=headers)
+            result=await client.post(path, json=dict(body, server_id=server.sessions.server_id), headers=headers)
         assert result.status_code == expected
         if case=='self': assert result.json()['failed_check']=='no_self_capture'
         if case=='tools':

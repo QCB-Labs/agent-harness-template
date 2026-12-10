@@ -37,4 +37,7 @@ def probe_copy(config, config_path, target):
         atomic(path, {})
     atomic(target / 'install/probe.json', dict(source_config=str(Path(config_path).resolve()),
         wake=data['session']['wake'], session=data['session']['session'], **identity))
-    return dict(target=str(target), server_id=identity['server_id'], check=result['check'])
+    from .capture_http import add_key
+    atomic(target / 'install/ingest-keys.json', {})
+    ingest_keys = {name: add_key(copied, name) for name in copied.ingest.keys}
+    return dict(target=str(target), server_id=identity['server_id'], check=result['check'], ingest_keys=ingest_keys)
