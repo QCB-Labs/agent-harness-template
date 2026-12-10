@@ -577,3 +577,6 @@ Final integration: test_live_integrity_soft_gate additionally verifies decreasin
 - Mutation: with the MAC comparison in Sessions.open skipped, test_challenge_authentication[0], [16], [24] and [foreign] fail (SCRATCH74/mutation-mac.txt); each tampered or foreign challenge is signed correctly by the test agent key, so the MAC is the only thing wrong.
 - Removed: brief 73's "17th challenge is 429" assertion in test_session_limits_restart_registration_and_audit (there is no challenge pool now). test_login_signature_refusals[expired] now expires by the challenge's own deadline.
 - Regression coverage only (pass on the baseline too): a bad signature leaves the challenge usable; two concurrent opens with one challenge give one session (brief 73's test).
+
+## Brief 74 follow-up - mcp internals guard (POE, 10 Dec)
+- test_missing_internals_refuse_to_serve[_server_instances/_discard_session] fails before the guard (no check_session_manager; nothing refuses), then passes. test_installed_mcp_has_revocation_internals is regression coverage: it passes on mcp 1.30.0 and fails the day an upgrade drops either internal.

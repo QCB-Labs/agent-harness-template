@@ -15,6 +15,18 @@ from .config import Domain
 from .proposals import propose, Kind, all_records
 
 
+def check_session_manager(manager):
+    """Revocation (brief 74 fix 3) uses two private parts of mcp's session manager.
+    Refuse to serve HTTP without them, so an mcp upgrade can't silently leave an
+    ended session's transports running."""
+    import inspect as _inspect
+    if not isinstance(getattr(manager, '_server_instances', None), dict) or \
+            not _inspect.iscoroutinefunction(getattr(manager, '_discard_session', None)):
+        raise RuntimeError('This mcp version lacks StreamableHTTPSessionManager._server_instances '
+                           'or ._discard_session, which session revocation needs; '
+                           'update mind_server/auth.py for it before serving.')
+
+
 class MindServer(FastMCP):
     def __init__(self, config):
         self.config = config
@@ -59,6 +71,7 @@ class MindServer(FastMCP):
     def streamable_http_app(self):
         from .auth import AuthApp
         app = super().streamable_http_app()
+        check_session_manager(self.session_manager)
         self.sessions.manager = self.session_manager
         return AuthApp(app, self.sessions)
 
