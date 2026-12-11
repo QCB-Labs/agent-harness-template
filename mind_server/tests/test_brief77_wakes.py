@@ -65,3 +65,22 @@ def test_a_sealed_registration_is_not_resumed(config):
         assert config.session.wake == 473  # 474 is sealed, so nothing open to resume
     finally:
         server.store.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('default', [475, 476])
+async def test_restart_resumes_registration_with_equal_or_larger_default(config, default):
+    config.ingest.keys['test'].can = ['wake']
+    server = MindServer(config)
+    register(server.store, 'test', dict(client='antigravity', conversation='c475', wake=475, transcript='t'))
+    server.store.close()
+    config.session.wake = default
+    config.session.session = 'configured-default'
+    server = MindServer(config)
+    try:
+        assert config.session.wake == 475
+        assert config.session.session == 'c475'
+        observed = await server.call_tool('observe', {'raw': 'resumed'})
+        assert _wake_of(server, observed['id']) == 475
+    finally:
+        server.store.close()

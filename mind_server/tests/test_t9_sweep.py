@@ -58,9 +58,17 @@ def test_fixture_drain(config,tmp_path,case):
 @pytest.mark.asyncio
 async def test_recovered_registered_wake(config,tmp_path):
     server=MindServer(config); setup(server,tmp_path,[step(1)]); server.store.close()
-    config.session.wake+=1
+    previous_wake = config.session.wake
+    config.session.wake += 1
     server=MindServer(config)
     try:
+        # A larger default resumes the open wake (brief 79). Only an actual
+        # new conversation registration advances it and recovers the older wake.
+        assert config.session.wake == previous_wake
+        from mind_server.capture_http import register
+        config.ingest.keys['test'].can = ['wake']
+        register(server.store, 'test', dict(wake=previous_wake + 1,
+            conversation='next', client='fixture', transcript='next.jsonl'))
         await server.call_tool('whoami',{})
         seals=[r['content']['seal'] for r in read_state(server.store)[0].values() if 'seal' in r.get('content',{})]
         assert seals and seals[0]['recovered'] and seals[0]['drained']['sweep']==1

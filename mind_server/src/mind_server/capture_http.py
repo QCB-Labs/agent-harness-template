@@ -37,9 +37,8 @@ def resume_wake(config):
     open_rows = [row for row in rows.values() if isinstance(row.get('wake'), int) and row['wake'] not in sealed]
     if open_rows:
         newest = max(open_rows, key=lambda row: row['wake'])
-        if newest['wake'] > config.session.wake:
-            config.session.wake = newest['wake']
-            config.session.session = newest['conversation']
+        config.session.wake = newest['wake']
+        config.session.session = newest['conversation']
 
 def add_key(config, name):
     if name not in config.ingest.keys:
