@@ -6,6 +6,20 @@ from .wake_budget import read_budget, write_budget, spent
 from .budgets import measure
 
 
+def verified_blob(store, ref):
+    try:
+        data = store.resolve_blob(ref['path']).read_bytes()
+    except OSError as error:
+        raise Refused('blob_missing', 'Blob is missing or unreadable.') from error
+    try:
+        if hashlib.sha256(data).hexdigest() != ref['sha256']:
+            raise ValueError('hash mismatch')
+        data.decode('utf-8')
+    except (ValueError, UnicodeError) as error:
+        raise Refused('blob_damaged', 'Blob hash or UTF-8 check failed.') from error
+    return data
+
+
 def read_blob(store, observation_id, offset=0, length=None):
     if not store.config.layers.L1:
         raise Refused('layer_disabled', 'Blob reading is disabled.')
@@ -18,16 +32,7 @@ def read_blob(store, observation_id, offset=0, length=None):
         ref = record['content'].get('bytes_ref')
         if ref is None:
             raise Refused('not_a_blob', 'Observation has inline content.')
-        try:
-            data = store.resolve_blob(ref['path']).read_bytes()
-        except OSError as error:
-            raise Refused('blob_missing', 'Blob is missing or unreadable.') from error
-        try:
-            if hashlib.sha256(data).hexdigest() != ref['sha256']:
-                raise ValueError('hash mismatch')
-            data.decode('utf-8')
-        except (ValueError, UnicodeError) as error:
-            raise Refused('blob_damaged', 'Blob hash or UTF-8 check failed.') from error
+        data = verified_blob(store, ref)
         if offset < 0 or offset >= len(data) or (length is not None and length <= 0):
             raise Refused('bad_range', 'Use a nonnegative offset before EOF and a positive length.')
         start = offset

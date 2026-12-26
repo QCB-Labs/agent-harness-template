@@ -146,12 +146,9 @@ def test_failure_mode_login(config, monkeypatch, mode):
             def broken(entry):
                 raise OSError('audit failed')
             monkeypatch.setattr(server.store, 'audit', broken)
-        if mode == 'audit_failure':
-            with pytest.raises(LoginError) as caught:
-                server.sessions.open(body)
-            assert caught.value.status == 503 and not server.sessions.sessions
-        else:
-            assert server.sessions.open(body)['session']
-            assert before == {p.name:p.read_bytes() for p in server.store.root.glob('*.jsonl')}
+        with pytest.raises(LoginError) as caught:
+            server.sessions.open(body)
+        assert caught.value.status == 503 and not server.sessions.sessions
+        assert before == {p.name:p.read_bytes() for p in server.store.root.glob('*.jsonl')}
     finally:
         server.store.close()

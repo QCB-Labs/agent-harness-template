@@ -111,25 +111,26 @@ def ingest(store, *, key, channel, source, event, status, route, raw=None, bytes
         return result
 
 
-def trusted_ingest(store, **body):
+def trusted_ingest(store, *, recovery=False, **body):
     from .capture import capture
     from .ingress import Request
     Request.model_validate(dict(key='sweep', **{k: body[k] for k in ('channel','source','event','status','route')}, cards=body.get('cards')))
     with store.lock:
         from .capture import rebuild
         before = {identifier: row['status'] for identifier, row in rebuild(store).items()}
-        result, landed = capture(store, **{k: body.get(k) for k in ('channel','source','event','status','route','raw','bytes_ref','cards','step')})
-        audit_capture(store, body['event'], result, landed, before, body)
+        result, landed = capture(store, recovery=recovery,
+                                 **{k: body.get(k) for k in ('channel','source','event','status','route','raw','bytes_ref','cards','step')})
+        audit_capture(store, body['event'], result, landed, before, body, trusted_replay=recovery)
         return result
 
 
-def audit_capture(store, event, result, landed, before, input_body):
+def audit_capture(store, event, result, landed, before, input_body, *, trusted_replay=False):
     from .capture_http import mapping
     from .sealing import manifests
     registered = mapping(store).get(event['conversation'])
     late = bool(registered and any(m['wake'] == registered['wake'] for m in manifests(store)))
     store.audit(dict(at=utc_now(), call='/ingest', input=input_body, output=result, landed=landed,
-                     refused=[], late=late,
+                     refused=[], late=late, trusted_replay=trusted_replay,
                      late_confirmation=result['outcome']=='status' and before.get(result['id'])=='unconfirmed'))
 
 

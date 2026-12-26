@@ -3,11 +3,16 @@ import os
 from pathlib import Path
 
 
+class WriterLockTaken(ValueError):
+    pass
+
+
 class WriterLock:
-    def __init__(self, root):
+    def __init__(self, root, *, existing=False):
         self.path = Path(root).resolve() / '.writer.lock'
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.stream = self.path.open('a+b')
+        if not existing:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.stream = self.path.open('r+b' if existing else 'a+b')
         try:
             if os.name == 'nt':
                 import msvcrt
@@ -18,7 +23,7 @@ class WriterLock:
                 fcntl.flock(self.stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError as error:
             self.stream.close()
-            raise ValueError(f'Writer lock is taken: {self.path}') from error
+            raise WriterLockTaken(f'Writer lock is taken: {self.path}') from error
 
     def close(self):
         if not self.stream.closed:

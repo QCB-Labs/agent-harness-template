@@ -23,7 +23,8 @@ async def test_seal_order_offsets_and_audit(config, monkeypatch):
         order.append(record['kind'])
         return original(ledger, record, prefix, **kwargs)
     monkeypatch.setattr(server.store, 'append', append)
-    def drained(store):
+    def drained(store, *, recovery):
+        assert recovery is False
         order.append('drain')
         return {'capture': 'unavailable'}
     monkeypatch.setattr(sealing, 'drain', drained)
@@ -59,9 +60,9 @@ async def test_partial_keep_refusal(config):
     answer = await server.call_tool('seal', dict(keep=[good, bad], learned='words', not_owed='NONE', checked='promises'))
     assert answer['failed_check'] == 'keep_refused' and 'keep[1]' in answer['reason'] and 'no_default' in answer['reason']
     assert not rows(server, 'manifests')
-    assert len(rows(server, 'threads')) == 1
+    assert not rows(server, 'threads')
     audit = rows(server, 'audit')[-1]
-    assert audit['landed'] == [rows(server, 'threads')[0]['id']]
+    assert not audit['landed']
     assert len(audit['refused']) == 1
     assert sum(r.get('call') == 'seal' for r in rows(server, 'audit')) == 1
     server.store.close()

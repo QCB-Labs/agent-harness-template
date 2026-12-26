@@ -47,10 +47,13 @@ async def test_installed_wheel_http(tmp_path, config_path):
     subprocess.run([sys.executable, '-m', 'pip', 'wheel', '--disable-pip-version-check', '--no-deps', '-w', str(wheel_dir), str(package)],
                    stdin=subprocess.DEVNULL, capture_output=True, check=True)
     env_dir = tmp_path / 'fresh'
-    subprocess.run([sys.executable, '-m', 'venv', str(env_dir)], stdin=subprocess.DEVNULL, check=True)
-    python = env_dir / ('Scripts/python.exe' if os.name == 'nt' else 'bin/python')
-    subprocess.run([str(python), '-m', 'pip', 'install', '--disable-pip-version-check', str(next(wheel_dir.glob('*.whl')))],
-                   stdin=subprocess.DEVNULL, capture_output=True, check=True)
+    installed_env = dict(os.environ)
+    installed_env.pop('PYTHONPATH', None)
+    subprocess.run([sys.executable, '-m', 'pip', 'install', '--disable-pip-version-check',
+                    '--ignore-installed', '--target', str(env_dir), str(next(wheel_dir.glob('*.whl')))],
+                   stdin=subprocess.DEVNULL, capture_output=True, check=True, env=installed_env)
+    isolated = [sys.executable, '-I', '-S', '-c']
+    load_installed = f'import site; site.addsitedir({str(env_dir)!r}); '
     unrelated = tmp_path / 'unrelated'
     unrelated.mkdir()
     data = json.loads(config_path.read_text())
@@ -64,10 +67,10 @@ async def test_installed_wheel_http(tmp_path, config_path):
     from mind_server.auth import register_key
     private = Ed25519PrivateKey.generate()
     register_key(load_config(config_path), base64.b64encode(private.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)).decode())
-    executable = python.with_name('mind-server.exe' if os.name == 'nt' else 'mind-server')
     with (tmp_path / 'server.log').open('w') as log:
-        process = subprocess.Popen([str(executable), '--config', str(config_path)], cwd=unrelated,
-                                   stdin=subprocess.DEVNULL, stdout=log, stderr=log)
+        process = subprocess.Popen([*isolated, load_installed + 'from mind_server.cli import main; main()',
+                                    '--config', str(config_path)], cwd=unrelated,
+                                   stdin=subprocess.DEVNULL, stdout=log, stderr=log, env=installed_env)
         try:
             deadline = time.monotonic() + 30
             while True:
@@ -94,9 +97,10 @@ async def test_installed_wheel_http(tmp_path, config_path):
                     identity = answer.structuredContent
                     assert identity['agent'] == data['agent']
                     assert set(identity) == {'agent', 'session', 'wake', 'clock', 'findings', 'passed', 'auth_refusals_suppressed', 'writer_healthy', 'server_id'}
-            installed = subprocess.run([str(python), '-c', 'import mind_server; print(mind_server.__path__[0])'],
-                                       stdin=subprocess.DEVNULL, capture_output=True, text=True, check=True)
+            installed = subprocess.run([*isolated, load_installed + 'import mind_server; print(mind_server.__path__[0])'],
+                                       stdin=subprocess.DEVNULL, capture_output=True, text=True, check=True, env=installed_env)
             root = Path(installed.stdout.strip())
+            assert root.is_relative_to(env_dir)
             assert not any(p.name in {'ledgers', 'install', 'state', 'config.json'} for p in root.rglob('*'))
             audit_text = (tmp_path / 'ledgers' / data['agent'] / 'audit.jsonl').read_text()
             import hashlib

@@ -50,12 +50,14 @@ def rebuild(store):
     store.event_index = index
     return records
 
-def change_status(store, row, status, route, by=None):
+def change_status(store, row, status, route, by=None, *, recovery=False):
     if status in row['seen']:
         return None
     if status not in TRANSITIONS[row['status']]:
         raise Refused('refused_transition', 'Status transition is not allowed.', observation_id=row['id'])
     fields = dict(kind='status', of=row['id'], status=status, route=route, at=utc_now())
+    if recovery:
+        fields['trusted_replay'] = True
     if by:
         fields['by'] = by
     result = store.append('observations', fields, 'sts_')
@@ -63,7 +65,7 @@ def change_status(store, row, status, route, by=None):
     row['status'] = status
     return result
 
-def capture(store, *, channel, source, event, status, route, raw, bytes_ref, cards, step):
+def capture(store, *, channel, source, event, status, route, raw, bytes_ref, cards, step, recovery=False):
     store.guard()
     from .observations import write_observation, BytesRef
     records = rebuild(store)
@@ -103,15 +105,23 @@ def capture(store, *, channel, source, event, status, route, raw, bytes_ref, car
         boundary = next((row for row in group if not row['content'].get('missing')
                          and (row['route'] == 'boundary' or row['event']['call'] != event['call'])), None)
         if boundary is not None and status in ('missing_result', 'failed'):
-            changed = change_status(store, boundary, 'failed' if status == 'failed' else 'delivered', route)
+            changed = change_status(store, boundary, 'failed' if status == 'failed' else 'delivered',
+                                    route, recovery=recovery)
             return {'id': boundary['id'], 'outcome': 'status' if changed else 'duplicate'}, ([changed['id']] if changed else [])
     if status == 'missing_result' and group and not any(row['content'].get('missing') for row in group):
         return {'id': next(row['id'] for row in group if not row['content'].get('missing')), 'outcome': 'duplicate'}, []
     same = next((r for r in group if r['payload_hash'] == digest), None)
     if same:
-        changed = change_status(store, same, status, route)
+        changed = change_status(store, same, status, route, recovery=recovery)
         return {'id': same['id'], 'outcome': 'status' if changed else ('variant_duplicate' if same.get('variant_of') else 'duplicate')}, ([changed['id']] if changed else [])
     fields = {'payload_hash': digest}
+    if recovery:
+        fields['trusted_replay'] = True
+    from .capture_http import mapping
+    registration = mapping(store).get(event['conversation'])
+    if registration is not None:
+        fields['author'] = dict(store.config.session.model_dump(),
+                                wake=registration['wake'], session=registration['conversation'])
     placeholder = group[0] if group and group[0]['content'].get('missing') else None
     if placeholder:
         if status not in ('delivered', 'failed'):
@@ -124,7 +134,8 @@ def capture(store, *, channel, source, event, status, route, raw, bytes_ref, car
     result = write_observation(store, channel=channel, source=source, raw=raw, bytes_ref=bytes_ref, event=event, status=status, route=route, cards=cards, capture_fields=fields)
     landed = [result['id']]
     if placeholder:
-        landed.append(change_status(store, placeholder, status, route, by=result['id'])['id'])
+        landed.append(change_status(store, placeholder, status, route, by=result['id'],
+                                    recovery=recovery)['id'])
     rebuild(store)
     return {'id': result['id'], 'outcome': 'variant' if 'variant_of' in fields else 'new'}, landed
 
@@ -135,4 +146,5 @@ def recover_resolutions(store):
     for row in records.values():
         placeholder = records.get(row.get('resolves'))
         if placeholder and placeholder['status'] == 'missing_result':
-            change_status(store, placeholder, row['status'], 'recovered', by=row['id'])
+            change_status(store, placeholder, row['status'], 'recovered', by=row['id'],
+                          recovery=row.get('trusted_replay') is True)

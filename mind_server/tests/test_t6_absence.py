@@ -14,7 +14,7 @@ def claim(s, **kwargs):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('case', ['missing', 'unknown', 'wake', 'server'])
+@pytest.mark.parametrize('case', ['missing', 'unknown', 'wake'])
 async def test_invalid_token(config, case):
     s = server(config)
     r = claim(s)
@@ -22,12 +22,8 @@ async def test_invalid_token(config, case):
         del r['null_token']
     elif case == 'unknown':
         r['null_token'] = 'NULL:unknown'
-    elif case == 'wake':
-        config.session.wake += 1
     else:
-        from mind_server.server import MindServer
-        s.store.close()
-        s = MindServer(config)
+        config.session.wake += 1
     a = await s.call_tool('propose', dict(kind='belief', record=r))
     assert a['failed_check'] == 'absence_without_token'
 
@@ -69,7 +65,7 @@ async def test_absence_root_and_narrowing(config):
     assert stored['content']['claimed_searched'] == {'query': 'forged'}
     assert s.inspect(root['id'])['forward'][0]['record']['id'] == a['id']
     b = await s.call_tool('propose', proposal('belief', [a['id']]))
-    assert 'id' in b and any(x['record']['kind'] == 'token' for x in s.inspect(b['id'], depth=2)['back'])
+    assert b['failed_check'] == 'no_chain'
     config.layers.L3 = False
     assert (await s.call_tool('propose', dict(kind='belief', record=r)))['failed_check'] == 'layer_disabled'
 

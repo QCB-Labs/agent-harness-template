@@ -26,39 +26,52 @@ def record_id(record, prefix):
 
 
 class Store:
-    def __init__(self, config):
+    def __init__(self, config, *, resume=False, writer=None):
         config.safe_names_and_channels()
         self.config = config
         self.root = (Path(config.paths.ledgers) / config.agent).resolve()
         from .writer import WriterLock
-        self.writer = WriterLock(self.root)
+        self.writer = WriterLock(self.root) if writer is None else writer
         self.lock = RLock()
         self.unhealthy = False
         from .server_io import owners
         owners[str(self.root)] = self
         try:
-            self._initialize()
+            self._initialize(resume)
         except BaseException:
             self.close()
             raise
 
-    def _initialize(self):
+    def _initialize(self, resume):
         config = self.config
         self.starting = True
         from .integrity import check_bytes, state_file
         self.integrity_findings, self.manifests = check_bytes(self)
         self.expected_ledgers = set(self.manifests[-1]['ledgers']) if self.manifests else set()
         self.integrity_failed = False
+        from .capture_http import mapping, resume_wake
+        try:
+            registrations = mapping(self)
+        except (OSError, ValueError):
+            self.integrity_failed = True
+            self.integrity_findings.append(dict(kind='wake_registry_invalid'))
+            state_file(self, 'integrity', dict(findings=self.integrity_findings, passed=False))
+            self.starting = False
+            return
+        from .integrity import required_findings
+        required = required_findings(self)
         from .wake import snapshot, details, acceptance
         self.startup_snapshot = snapshot(self)
         # Match the offline acceptance view before any permitted crash repair.
         self.starting = False
         try:
-            self.accepted = acceptance(self, details(self)[0], self.startup_snapshot)
+            findings, _, _, _, unreadable = details(self)
+            if resume and not (required or unreadable or self.integrity_findings):
+                resume_wake(self, registrations)
+                findings = details(self)[0]
+            self.accepted = acceptance(self, findings, self.startup_snapshot)
         finally:
             self.starting = True
-        from .integrity import required_findings
-        required = required_findings(self)
         if required:
             self.integrity_findings.extend(required)
             self.integrity_failed = True
@@ -80,6 +93,8 @@ class Store:
             state_file(self, 'integrity', dict(findings=self.integrity_findings, passed=False))
             self.starting = False
             return
+        if resume and not self.integrity_findings:
+            resume_wake(self, registrations)
         from .foundation import initialize as initialize_foundation
         initialize_foundation(self)
         from .canaries import initialize
@@ -90,7 +105,8 @@ class Store:
                 self.ledger(name)
         self.ledger('audit')
         self.ledger('manifests')
-        self.issued_tokens = {}
+        from .tokens import restore
+        self.issued_tokens = restore(self) if not self.integrity_findings else {}
         from .capture import rebuild, recover_resolutions
         if not self.integrity_findings:
             recover_resolutions(self)

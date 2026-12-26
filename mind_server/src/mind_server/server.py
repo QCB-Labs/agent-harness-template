@@ -30,14 +30,23 @@ def check_session_manager(manager):
 class MindServer(FastMCP):
     def __init__(self, config):
         self.config = config
-        from .capture_http import resume_wake
-        resume_wake(config)
-        self.store = Store(config)
-        from .state import recover
-        if not self.store.integrity_failed and all(f.get('status') == 'accepted' for f in self.store.integrity_findings):
-            recover(self.store)
+        self.store = Store(config, resume=True)
         try:
             self.store.durability_barrier()
+            from .state import recover
+            from .wake import registration_findings, soft
+            from .sealing import closing_plans, resume_closings
+            plans, findings = closing_plans(self.store)
+            if not self.store.integrity_failed:
+                findings.extend(registration_findings(self.store, self.store.manifests))
+            if findings:
+                from .integrity import state_file
+                self.store.integrity_findings.extend(findings)
+                self.store.integrity_failed = True
+                state_file(self.store, 'integrity', dict(findings=self.store.integrity_findings, passed=False))
+            if not self.store.integrity_failed and not soft(self.store):
+                recover(self.store)
+                resume_closings(self.store, plans)
         except BaseException:
             self.store.close()
             raise
@@ -102,8 +111,32 @@ class MindServer(FastMCP):
                     property_schema.pop('default', None)
         return tools
 
+    def _request_conversation(self):
+        try:
+            request = self._mcp_server.request_context.request
+        except LookupError:
+            return None
+        from urllib.parse import unquote
+        return unquote(request.headers.get('x-mind-conversation', '')) if request is not None else None
+
+    def _check_resource_conversation(self):
+        bound = self._request_conversation()
+        if bound is not None and not self.store.integrity_failed:
+            from .capture_http import mapping
+            from .sealing import manifests
+            registrations = mapping(self.store)
+            session = self.config.session
+            if registrations and (bound != session.session or bound not in registrations
+                                  or any(m['wake'] == session.wake for m in manifests(self.store))):
+                raise ValueError('Resource request does not belong to the current conversation.')
+
     async def _transport_call(self, name, arguments):
-        result = await self.call_tool(name, arguments)
+        from .auth import conversation
+        binding = conversation.set(self._request_conversation())
+        try:
+            result = await self.call_tool(name, arguments)
+        finally:
+            conversation.reset(binding)
         from .budgets import serialize
         return CallToolResult(content=[TextContent(type='text', text=serialize(result))],
                               structuredContent=result if isinstance(result, dict) else None,
@@ -220,6 +253,7 @@ class MindServer(FastMCP):
         return self._integrity_resource('mind://manifest', reader)
 
     def _manifest_text(self) -> str:
+        self._check_resource_conversation()
         from .budgets import serialize
         return serialize(self.manifest())
 
@@ -228,6 +262,7 @@ class MindServer(FastMCP):
         return self._integrity_resource('mind://foundation', lambda: view(self.store))
 
     def _foundation_text(self) -> str:
+        self._check_resource_conversation()
         from .budgets import serialize
         return serialize(self.foundation())
 
@@ -258,10 +293,12 @@ class MindServer(FastMCP):
         return bounded(result, self.config.limits.answer_bytes)
 
     def _threads_text(self) -> str:
+        self._check_resource_conversation()
         from .budgets import serialize
         return serialize(self.open_threads())
 
     def _commitments_text(self) -> str:
+        self._check_resource_conversation()
         from .budgets import serialize
         return serialize(self.open_commitments())
 
@@ -294,16 +331,32 @@ class MindServer(FastMCP):
         return bounded(await self._call_tool(name, arguments), self.config.limits.answer_bytes)
 
     async def _call_tool(self, name, arguments):
-        from .auth import identity
+        from .auth import identity, conversation
         caller = identity.get()
+        bound = conversation.get()
+        current = self.config.session.session
+        wake = self.config.session.wake
+        def wrong_conversation():
+            if bound is None or self.store.integrity_failed:
+                return False
+            from .capture_http import mapping
+            from .sealing import manifests
+            registrations = mapping(self.store)
+            return bool(registrations) and (
+                bound != current or current not in registrations
+                or (name != 'seal' and any(m['wake'] == wake for m in manifests(self.store))))
+        if wrong_conversation():
+            return dict(refused=True, failed_check='wrong_conversation')
         if not self.sessions.live(caller):
             return dict(refused=True, failed_check='unauthenticated')
         if name in ('seal', 'whoami'):
-            import asyncio
-            while self.capture_pending:
-                await asyncio.shield(asyncio.gather(*tuple(self.capture_pending)))
+            from .capture_http import wait_for_capture
+            await wait_for_capture(self, wake)
         tools = {tool.name: tool for tool in await self.list_tools()}
         # No await from this check through the synchronous write and its audit.
+        if bound is not None and ((wake, current) != (self.config.session.wake, self.config.session.session)
+                                  or wrong_conversation()):
+            return dict(refused=True, failed_check='wrong_conversation')
         if not self.sessions.live(caller):
             return dict(refused=True, failed_check='unauthenticated')
         if self.store.unhealthy:

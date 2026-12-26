@@ -46,8 +46,18 @@ def test_used_success_only_and_audit_atomicity(config, monkeypatch):
             with pytest.raises(LoginError) as e: s.sessions.open(body)
             assert e.value.status==503
         assert s.sessions.sessions==before and s.sessions.used==used
-        s.sessions.open(body)
-        with pytest.raises(LoginError): s.sessions.open(body)
+        with pytest.raises(LoginError) as unavailable:
+            s.sessions.open(body)
+        assert unavailable.value.status == 503
+        s.store.close()
+        from mind_server.server import MindServer
+        s = MindServer(config)
+        with pytest.raises(LoginError):
+            s.sessions.open(body)
+        fresh = signed(s, key)
+        assert s.sessions.open(fresh)['session']
+        with pytest.raises(LoginError):
+            s.sessions.open(fresh)
         now=time.monotonic(); monkeypatch.setattr(auth.time,'monotonic',lambda: now+61)
         s.sessions.purge(); assert not s.sessions.used
     finally: s.store.close()

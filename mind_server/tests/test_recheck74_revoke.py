@@ -56,7 +56,7 @@ async def test_revoked_dispatch_and_shared_capture(config, monkeypatch):
     s,key=setup(config)
     try:
         a=s.sessions.open(signed(s,key))['session']; context,_=s.sessions.authenticate('Bearer '+a)
-        pending=asyncio.get_running_loop().create_future(); s.capture_pending.add(pending)
+        pending=asyncio.get_running_loop().create_future(); s.capture_pending[pending] = config.session.wake
         stamp=identity.set(context)
         t=asyncio.create_task(s.call_tool('whoami',{}))
         await asyncio.sleep(.02)
@@ -135,3 +135,23 @@ async def test_other_caller_and_ingest_survive(config):
             assert (await ingest).status_code==200
             assert not (await tb).get('refused')
     finally: s.store.close()
+
+
+@pytest.mark.asyncio
+async def test_mcp_transport_cannot_change_conversation(config):
+    server, key = setup(config)
+    app = server.streamable_http_app()
+    try:
+        async with server.session_manager.run():
+            token = server.sessions.open(signed(server, key))['session']
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
+                                         base_url='http://127.0.0.1:8000',
+                                         headers={'X-Mind-Conversation': 'old'}) as client:
+                transport = await initialize(client, token)
+                response = await client.post('/mcp', headers={
+                    'Authorization': 'Bearer ' + token, 'MCP-Session-Id': transport,
+                    'X-Mind-Conversation': 'new', 'Accept': 'application/json, text/event-stream'},
+                    json=dict(jsonrpc='2.0', id=2, method='tools/list'))
+                assert response.status_code == 401
+    finally:
+        server.store.close()

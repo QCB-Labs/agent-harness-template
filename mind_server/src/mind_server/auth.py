@@ -20,6 +20,7 @@ from .integrity import atomic
 from .server_io import utc_now, append_json
 
 identity = ContextVar('mind_session_identity', default=None)
+conversation = ContextVar('mind_conversation', default=None)
 
 
 def decode(value, length):
@@ -86,7 +87,7 @@ class Sessions:
         if timer:
             timer.cancel()
         tasks = self.requests.pop(hashed, set())
-        transports = [key for key, owner in self.bindings.items() if owner == hashed]
+        transports = [key for key, (owner, _) in self.bindings.items() if owner == hashed]
         for key in transports:
             del self.bindings[key]
         # Queue cancellation outside the lock, on the owning event loop.
@@ -169,13 +170,14 @@ class Sessions:
                 raise LoginError(401, 'unauthenticated') from None
             token = base64.b64encode(secrets.token_bytes(32)).decode()
             hashed = hashlib.sha256(token.encode()).hexdigest()
-            if self.writable():
-                try:
-                    self.store.audit(dict(at=utc_now(), call='session/open', agent=self.store.config.agent, session_hash=hashed))
-                except Exception:
-                    if hasattr(self.store, 'latch'):
-                        self.store.latch()
-                    raise LoginError(503, 'writer_unhealthy') from None
+            if not self.writable():
+                raise LoginError(503, 'integrity_failed' if self.store.integrity_failed else 'writer_unhealthy')
+            try:
+                self.store.audit(dict(at=utc_now(), call='session/open', agent=self.store.config.agent, session_hash=hashed))
+            except Exception:
+                if hasattr(self.store, 'latch'):
+                    self.store.latch()
+                raise LoginError(503, 'writer_unhealthy') from None
             self.used[challenge] = deadline
             if len(self.sessions) >= 8:
                 self._revoke_locked(next(iter(self.sessions)))
@@ -184,14 +186,16 @@ class Sessions:
             self._timer_locked(hashed)
             return dict(session=token, expires_at=(datetime.now(timezone.utc) + timedelta(seconds=seconds)).isoformat())
 
-    def authenticate(self, authorization, transport=None, handle=None):
+    def authenticate(self, authorization, transport=None, handle=None, *, conversation=None):
         self.purge()
         if not authorization or not authorization.startswith('Bearer '):
             raise LoginError(401, 'unauthenticated')
         hashed = hashlib.sha256(authorization[7:].encode()).hexdigest()
         with self.lock:
             matched = next((key for key in self.sessions if hmac.compare_digest(key, hashed)), None)
-            if matched is None or (transport is not None and not hmac.compare_digest(self.bindings.get(transport, ''), matched)):
+            owner, bound = self.bindings.get(transport, ('', ''))
+            if matched is None or (transport is not None and (not hmac.compare_digest(owner, matched)
+                                    or (conversation is not None and bound != conversation))):
                 raise LoginError(401, 'unauthenticated')
             if handle is not None:
                 self.requests.setdefault(matched, set()).add(handle)
@@ -236,7 +240,10 @@ class AuthApp:
             if path in ('/ingest', '/wake'):
                 return await self.app(scope, receive, send)
             handle = asyncio.current_task()
-            context, deadline = sessions.authenticate(request.headers.get('authorization'), request.headers.get('mcp-session-id'), handle)
+            registered_conversation = request.headers.get('x-mind-conversation', '')
+            context, deadline = sessions.authenticate(
+                request.headers.get('authorization'), request.headers.get('mcp-session-id'), handle,
+                conversation=registered_conversation)
             token = identity.set(context)
             async def bound_send(message):
                 if message['type'] == 'http.response.start':
@@ -245,7 +252,7 @@ class AuthApp:
                             with sessions.lock:
                                 if not sessions.live(context):
                                     raise asyncio.CancelledError()
-                                sessions.bindings[value.decode()] = context['session_hash']
+                                sessions.bindings[value.decode()] = context['session_hash'], registered_conversation
                 await send(message)
             try:
                 await self.app(scope, receive, bound_send)

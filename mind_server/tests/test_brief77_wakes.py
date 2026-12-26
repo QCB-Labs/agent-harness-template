@@ -63,6 +63,9 @@ def test_a_sealed_registration_is_not_resumed(config):
     server = MindServer(config)
     try:
         assert config.session.wake == 473  # 474 is sealed, so nothing open to resume
+        config.session.wake = 900  # A later configured default cannot override a trusted registration.
+        register(server.store, 'test', dict(client='antigravity', conversation='c475', wake=475, transcript='t2'))
+        assert (config.session.wake, config.session.session) == (475, 'c475')
     finally:
         server.store.close()
 

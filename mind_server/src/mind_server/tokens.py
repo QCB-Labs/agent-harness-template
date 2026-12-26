@@ -6,12 +6,43 @@ from .server_io import utc_now
 from .store import Refused
 
 
+def token_for(query, space, at, wake):
+    body = dict(query=query, space=space, clock=at, wake=wake)
+    return 'NULL:' + hashlib.sha256(json.dumps(body, sort_keys=True, separators=(',', ':'),
+                                               ensure_ascii=False).encode()).hexdigest()[:16]
+
+
+
+def restore(store):
+    from .recall import SEARCHABLE, utc
+    from .state import ledger_rows
+    from .store import record_id
+    tokens = {}
+    for row in ledger_rows(store.root / 'tokens.jsonl'):
+        try:
+            space = row['space']
+            if (row['kind'] != 'token' or type(row['wake']) is not int
+                    or row['wake'] != store.config.session.wake
+                    or not isinstance(row['query'], str) or not utc(row['at'])
+                    or set(space) != {'ledgers', 'kinds', 'since', 'include_superseded'}
+                    or not isinstance(space['ledgers'], list) or not set(space['ledgers']) <= set(SEARCHABLE)
+                    or (space['kinds'] is not None and (not isinstance(space['kinds'], list)
+                        or not set(space['kinds']) <= set().union(*SEARCHABLE.values())))
+                    or (space['since'] is not None and not utc(space['since']))
+                    or type(space['include_superseded']) is not bool
+                    or row['token'] != token_for(row['query'], space, row['at'], row['wake'])
+                    or row['id'] != record_id(row, 'tok_')):
+                continue
+        except (KeyError, TypeError, ValueError, Refused):
+            continue
+        tokens[row['token']] = row
+    return tokens
+
+
 def mint(store, answer, query):
     space = {k: answer['space'][k] for k in ('ledgers', 'kinds', 'since', 'include_superseded')}
     at = utc_now()
-    body = dict(query=query, space=space, clock=at, wake=store.config.session.wake)
-    token = 'NULL:' + hashlib.sha256(json.dumps(body, sort_keys=True, separators=(',', ':'),
-                                               ensure_ascii=False).encode()).hexdigest()[:16]
+    token = token_for(query, space, at, store.config.session.wake)
     try:
         record = store.append('tokens', dict(kind='token', token=token, query=query, space=space,
                                              wake=store.config.session.wake, at=at), 'tok_')

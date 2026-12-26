@@ -26,12 +26,14 @@ def ref_id(ref):
     return ref if isinstance(ref, str) else ref['id']
 
 
-def propose(store, kind, record):
+def prepare(store, kind, record):
     store.guard()
     if not store.config.layers.L2:
         raise Refused('layer_disabled', 'Proposal writes are disabled.')
     if kind not in KINDS:
         raise Refused('schema', 'Unsupported kind.')
+    if not isinstance(record, dict):
+        raise Refused('schema', 'Expected a proposal object.')
     if any(k.startswith('claimed_') for k in record):
         raise Refused('reserved_field', 'claimed_ fields are reserved for the server.')
     is_absence = record.get('claim_type') == 'absence'
@@ -118,33 +120,55 @@ def propose(store, kind, record):
                 continue
             if identifier not in records:
                 raise Refused('unknown_record','Ancestor does not exist.')
-            ancestors[identifier] = records[identifier]
-            pending.extend(records[identifier].get('derived_from', []))
+            ancestor = records[identifier]
+            ancestors[identifier] = ancestor
+            if is_absence or ancestor.get('claim_type') != 'absence':
+                pending.extend(ancestor.get('derived_from', []))
         direct = [records[ref_id(r)]['kind'] for r in record['derived_from']]
         allowed = {'percept':['observation'], 'episode':['percept'],
                    'belief':['episode','belief','percept'] + (['token'] if is_absence else []), 'impression':['episode','belief','percept'],
                    'procedure':['episode','belief','percept'], 'ruling':[], 'thread':[], 'commitment':[]}[kind]
-        roots = [r for r in ancestors.values() if r['kind'] in ('observation', 'token')]
+        root_kind = 'token' if is_absence else 'observation'
+        roots = [r for r in ancestors.values() if r['kind'] == root_kind]
         if (kind == 'ruling' and direct) or (kind not in ('ruling','thread','commitment') and (not direct or not any(k in allowed for k in direct) or not roots)):
             raise Refused('no_chain','Required evidence chain is missing.')
         fields = {k:v for k,v in record.items() if k not in SERVER_FIELDS}
         fields.update(kind=kind, at=utc_now(), author=store.config.session.model_dump(), provenance=prov,
-                      authority=dict(instruction=False,factual_evidence=kind not in ('ruling','thread','commitment')),
+                      authority=dict(instruction=False, factual_evidence=kind not in ('ruling', 'thread', 'commitment')
+                                     and (is_absence or any(r.get('authority', {}).get('factual_evidence') is True for r in roots))),
                       external_origin=any(r.get('external_origin',False) for r in ancestors.values()),
                       carried_types=sorted({r['provenance']['type'] for r in roots if r['kind'] == 'observation'}), lifecycle='active',
                       claim_type=record.get('claim_type','positive'))
         if 'provenance_channel' in claims:
             fields['claimed_provenance_channel'] = claims.pop('provenance_channel')
-        landed = store.record(claims, fields=fields, ledger=ledger, prefix=prefix, max_bytes=store.config.limits.max_inline_bytes)
-        for index, ref in enumerate(record['derived_from']):
-            from .state import derived_link
-            link = derived_link(landed, index, ref)
-            store.append('links',link,'lnk_')
-        from .associations import automatic_from
+        from .budgets import size
         from .store import record_id
-        existing = {l['id'] for l in all_records(store)[1]}
-        for row in automatic_from(store, landed, records):
-            if record_id(row, 'lnk_') not in existing:
-                result = store.append('links', row, 'lnk_')
-                existing.add(result['id'])
-        return {'id':landed['id'],'at':landed['at']}
+        row = {**{'claimed_' + k: v for k, v in claims.items()}, **fields}
+        if size(dict(row, id=record_id(row, prefix))) > store.config.limits.max_inline_bytes:
+            raise Refused('too_large', 'Whole stored record exceeds limits.max_inline_bytes.')
+        return ledger, prefix, row
+
+
+def land(store, prepared, *, retry=False):
+    from .state import derived_link
+    from .associations import automatic_from
+    from .store import record_id
+    ledger, prefix, row = prepared
+    records, links = all_records(store)
+    identifier = record_id(row, prefix)
+    landed = records.get(identifier) if retry else None
+    if landed is None:
+        landed = store.append(ledger, row, prefix, max_bytes=store.config.limits.max_inline_bytes)
+    existing = {link['id'] for link in links}
+    for link in [*(derived_link(landed, index, ref) for index, ref in enumerate(row['derived_from'])),
+                 *automatic_from(store, landed, records)]:
+        identifier = record_id(link, 'lnk_')
+        if identifier not in existing:
+            result = store.append('links', link, 'lnk_')
+            existing.add(result['id'])
+    return {'id': landed['id'], 'at': landed['at']}
+
+
+def propose(store, kind, record):
+    with store.lock:
+        return land(store, prepare(store, kind, record))

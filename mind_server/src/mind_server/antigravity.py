@@ -39,7 +39,12 @@ def read(conversation, cursor, data, file, store, fallback=False):
             if end > cursor['offset'] and call is not None:
                 tool = tool_name(call)
                 output = Path(file).parent.parent / 'steps' / str(number) / 'output.txt'
-                raw = output.read_bytes().decode('utf-8') if output.exists() else row.get('content', '')
+                root = Path(store.config.capture.transcripts).resolve()
+                output = output.resolve()
+                if output.exists() and not output.is_relative_to(root):
+                    gaps.append(dict(conversation=conversation, reason='transcript_outside_scope', offset=offset))
+                    break
+                raw = output.read_bytes().decode('utf-8') if output.is_file() else row.get('content', '')
                 # Mind calls and configured ignored tools land nothing, so never wait on their hook.
                 if (number not in hooks and not fallback and not tool.startswith('mind.')
                         and tool not in store.config.capture.ignore_tools):

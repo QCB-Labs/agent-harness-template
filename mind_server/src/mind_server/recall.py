@@ -60,12 +60,28 @@ def recall(store, query, ledgers=None, kinds=None, since=None, include_supersede
                 record.setdefault('lifecycle', 'active')
                 candidates.append(record)
         needle = query.casefold()
-        matched = [r for r in candidates if (include_superseded or r['lifecycle'] != 'superseded')
-                   and any(needle in s.casefold() for s in strings(r.get('content', {})))]
+        matched, excluded = [], 0
+        for record in candidates:
+            if not include_superseded and record['lifecycle'] == 'superseded':
+                continue
+            content = record.get('content', {})
+            ref = content.get('bytes_ref')
+            values = list(strings({key: value for key, value in content.items() if key != 'bytes_ref'}))
+            if ref is not None:
+                from .blobs import verified_blob
+                try:
+                    values.append(verified_blob(store, ref).decode('utf-8'))
+                except Refused:
+                    excluded += 1
+            if any(needle in value.casefold() for value in values):
+                matched.append(record)
         matched.sort(key=lambda r: (utc(r['at']), r['id']), reverse=True)
         answer = dict(space=dict(ledgers=on, off=off, kinds=kinds, since=since, include_superseded=include_superseded, until=utc_now(),
                                scanned=len(candidates), matched=len(matched)),
                     records=matched[:limit], left_out=max(0, len(matched)-limit))
+        if excluded:
+            answer['space']['unsearched_blobs'] = excluded
+            answer.update(degraded=True, failed=['blobs'])
         from .wake import soft
         if soft(store):
             answer.update(degraded=True, failed=sorted(store.failed_ledgers))
@@ -74,7 +90,7 @@ def recall(store, query, ledgers=None, kinds=None, since=None, include_supersede
             from .wake import soft
             if failed or soft(store):
                 answer.update(degraded=True, failed=failed)
-            elif not matched:
+            elif not matched and not excluded:
                 from .tokens import mint
                 mint(store, answer, query)
         return answer

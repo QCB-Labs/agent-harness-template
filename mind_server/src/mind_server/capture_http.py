@@ -1,4 +1,5 @@
 """Authenticated capture routes, separate from the model's MCP surface."""
+import asyncio
 import hashlib
 import json
 import secrets
@@ -16,29 +17,31 @@ class Wake(Strict):
     client: str
     transcript: str
 
+class Registration(Wake):
+    registered_at: str | None = None
+
+
 def mapping(store):
     path = Path(store.config.paths.state) / 'wakes.json'
-    return json.loads(path.read_bytes()) if path.exists() else {}
-
-def resume_wake(config):
-    """At start, follow the newest registered wake that has not been sealed (brief 77 fix 2).
-
-    The configured wake is only a default: a long-lived adapter may start this server
-    with the wake it read hours earlier, and a conversation already registered is never
-    registered again. Sealed wakes are those with a manifest.
-    """
-    from .state import ledger_rows
-    path = Path(config.paths.state) / 'wakes.json'
     rows = json.loads(path.read_bytes()) if path.exists() else {}
-    try:
-        sealed = {row.get('wake') for row in ledger_rows(Path(config.paths.ledgers) / config.agent / 'manifests.jsonl')}
-    except (OSError, ValueError):
-        sealed = set()
-    open_rows = [row for row in rows.values() if isinstance(row.get('wake'), int) and row['wake'] not in sealed]
+    if not isinstance(rows, dict):
+        raise ValueError('Wake registry must be an object.')
+    registrations = [Registration.model_validate(row) for row in rows.values()]
+    if (any(key != row.conversation for key, row in zip(rows, registrations))
+            or len({row.wake for row in registrations}) != len(registrations)):
+        raise ValueError('Wake registry contains conflicting registrations.')
+    return rows
+
+
+def resume_wake(store, rows):
+    """Resume the newest open registration after validating wake metadata."""
+    sealed = {row['wake'] for row in store.manifests}
+    open_rows = [row for row in rows.values() if row['wake'] not in sealed]
     if open_rows:
         newest = max(open_rows, key=lambda row: row['wake'])
-        config.session.wake = newest['wake']
-        config.session.session = newest['conversation']
+        store.config.session.wake = newest['wake']
+        store.config.session.session = newest['conversation']
+
 
 def add_key(config, name):
     if name not in config.ingest.keys:
@@ -71,13 +74,33 @@ def register(store, key, body):
         raise Refused('schema', schema_reason(error)) from error
     if 'wake' not in store.config.ingest.keys[key].can:
         raise Refused('ingest_not_allowed', 'Key does not permit wake registration.')
-    rows = mapping(store)
     row = wake.model_dump()
-    if wake.conversation in rows and rows[wake.conversation] != row:
-        raise Refused('schema', 'A conversation cannot be reassigned.')
-    rows[wake.conversation] = row
+    from .sweep import transcript_path
+    try:
+        transcript_path(store.config, row)
+    except (OSError, ValueError, RuntimeError) as error:
+        raise Refused('transcript_outside_scope', str(error)) from error
+    rows = mapping(store)
+    if wake.conversation in rows:
+        if any(rows[wake.conversation][field] != value for field, value in row.items()):
+            raise Refused('schema', 'A conversation cannot be reassigned.')
+        return {'wake': wake.wake, 'conversation': wake.conversation}
+    if rows:
+        previous = max(rows.values(), key=lambda item: item['wake'])
+        if wake.wake != previous['wake'] + 1:
+            raise Refused('wake_order', 'Register the next wake only.')
+        from .sealing import manifests
+        sealed = {manifest['wake'] for manifest in manifests(store)}
+        if any(registration['wake'] not in sealed for registration in rows.values()):
+            raise Refused('wake_overlap', 'The previous wake must be sealed before registering the next wake.')
+        closing = Path(store.config.paths.state) / f"closing-{previous['wake']}.json"
+        if closing.exists():
+            raise Refused('seal_in_progress', 'Finish the previous wake’s closing before registering the next wake.')
+    elif wake.wake < store.config.session.wake:
+        raise Refused('wake_order', 'Registration precedes the configured wake.')
+    rows[wake.conversation] = dict(row, registered_at=utc_now())
     atomic(Path(store.config.paths.state) / 'wakes.json', rows)
-    if wake.wake >= store.config.session.wake and (store.config.session.wake != wake.wake or store.config.session.session != wake.conversation):
+    if (store.config.session.wake, store.config.session.session) != (wake.wake, wake.conversation):
         store.config.session.wake = wake.wake
         store.config.session.session = wake.conversation
         if hasattr(store, 'wake_check'):
@@ -89,13 +112,32 @@ def blocked(store):
     refresh(store)
     return getattr(store, 'unhealthy', False) or store.integrity_failed or soft(store)
 
+class BodyTooLarge(ValueError):
+    pass
+
+
+async def read_body(request, maximum=4 * 1024 * 1024, seconds=2):
+    body = bytearray()
+    async with asyncio.timeout(seconds):
+        async for chunk in request.stream():
+            if len(body) + len(chunk) > maximum:
+                raise BodyTooLarge('Capture body exceeds its byte limit.')
+            body.extend(chunk)
+    return json.loads(body)
+
+
+async def wait_for_capture(server, wake):
+    pending = tuple(future for future, owner in server.capture_pending.items() if owner == wake)
+    if pending:
+        await asyncio.shield(asyncio.gather(*pending))
+
+
 def install(server):
-    import asyncio
     from starlette.responses import JSONResponse as RawJSONResponse
     from .budgets import bounded
     def JSONResponse(data, **kwargs):
         return RawJSONResponse(bounded(data, server.config.limits.answer_bytes), **kwargs)
-    server.capture_pending = set()
+    server.capture_pending = {}
 
     def refusal(store, path, failure, body):
         result, identifier = store.refusal(path, failure)
@@ -106,6 +148,10 @@ def install(server):
         def endpoint_for(path):
             async def endpoint(request):
                 store = server.store
+                from urllib.parse import unquote
+                capture_conversation = request.headers.get('x-mind-capture-conversation')
+                if capture_conversation is not None:
+                    capture_conversation = unquote(capture_conversation)
                 with store.lock:
                     key = authenticate(store, request.headers.get('authorization'))
                     if key is None:
@@ -113,11 +159,23 @@ def install(server):
                         return JSONResponse({'failed_check': 'unauthenticated'}, status_code=401)
                     if blocked(store):
                         return JSONResponse({'failed_check':'writer_unhealthy' if getattr(store,'unhealthy',False) else 'integrity_failed'}, status_code=503)
+                    registration = mapping(store).get(capture_conversation) if capture_conversation is not None else None
+                    admitted_wake = registration['wake'] if registration else store.config.session.wake
                 pending = asyncio.get_running_loop().create_future()
-                server.capture_pending.add(pending)
+                if path == '/ingest':
+                    server.capture_pending[pending] = admitted_wake
                 try:
                     try:
-                        body = await request.json()
+                        body = await read_body(request)
+                        if path == '/wake':
+                            prior_wake = store.config.session.wake
+                            await wait_for_capture(server, prior_wake)
+                            if prior_wake != store.config.session.wake:
+                                return JSONResponse({'failed_check': 'wake_changed'}, status_code=409)
+                    except BodyTooLarge:
+                        return JSONResponse({'failed_check': 'capture_too_large'}, status_code=413)
+                    except TimeoutError:
+                        return JSONResponse({'failed_check': 'capture_timeout'}, status_code=408)
                     except ValueError:
                         with store.lock:
                             if authenticate(store, request.headers.get('authorization')) != key:
@@ -138,6 +196,10 @@ def install(server):
                         if target != server.sessions.server_id:
                             return refusal(store, path, Refused('wrong_server', 'Capture requires this installation server_id.'), None)
                         if path == '/ingest':
+                            event = body.get('event')
+                            if capture_conversation is not None and (
+                                    not isinstance(event, dict) or event.get('conversation') != capture_conversation):
+                                return refusal(store, path, Refused('wrong_conversation', 'Capture conversation does not match.'), None)
                             from .observations import ingest
                             try:
                                 result = ingest(store, key=key, **body)
@@ -158,7 +220,7 @@ def install(server):
                         return JSONResponse({'failed_check':'writer_unhealthy'}, status_code=503)
                     raise
                 finally:
-                    server.capture_pending.discard(pending)
+                    server.capture_pending.pop(pending, None)
                     if not pending.done():
                         pending.set_result(None)
             return endpoint

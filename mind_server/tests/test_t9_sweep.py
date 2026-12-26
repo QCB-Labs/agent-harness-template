@@ -11,6 +11,7 @@ def setup(server,tmp_path,lines):
     file=tmp_path/'fixture.jsonl'
     file.write_bytes(b''.join((json.dumps(r)+'\n').encode() for r in lines))
     server.config.capture=Capture(sweeper='fixture',transcripts=str(tmp_path))
+    server.config.session.session = 'c'
     atomic(Path(server.config.paths.state)/'wakes.json',{'c':dict(wake=server.config.session.wake,conversation='c',client='fixture',transcript='fixture.jsonl')})
     return file
 
@@ -25,7 +26,7 @@ def test_fixture_drain(config,tmp_path,case):
     from mind_server.sealing import drain
     server=MindServer(config)
     lines=[step(1),step(2)]
-    if case=='cutoff': lines=[step(1),step(2,'mind.seal'),step(3)]
+    if case=='cutoff': lines=[step(1),step(2,'mind.seal',result={'seal':'obs_fixture','manifest':'man_fixture'}),step(3)]
     if case=='ignored': lines=[step(1,'mind.observe'),step(2,'ignored'),step(3)]
     if case=='resolution': lines=[step(1,result=None),step(2)]
     file=setup(server,tmp_path,lines)
@@ -38,7 +39,7 @@ def test_fixture_drain(config,tmp_path,case):
         file.write_bytes(b'')
     try:
         result=drain(server.store)
-        assert result['capture']==('incomplete' if case=='missing' else 'complete')
+        assert result['capture']==('incomplete' if case in ('missing', 'unconfirmed') else 'complete')
         if case=='missing': assert result['gaps']
         elif case=='unconfirmed': assert result['unconfirmed']==1 and captured(server)[0]['status']=='unconfirmed'
         else:
@@ -56,20 +57,31 @@ def test_fixture_drain(config,tmp_path,case):
     finally: server.store.close()
 
 @pytest.mark.asyncio
-async def test_recovered_registered_wake(config,tmp_path):
-    server=MindServer(config); setup(server,tmp_path,[step(1)]); server.store.close()
+async def test_recovered_registered_wake(config,tmp_path,monkeypatch):
+    from mind_server import sealing
+    from mind_server.capture_http import register
+    config.ingest.keys['test'].can = ['wake']
+    server = MindServer(config)
+    setup(server, tmp_path, [step(1)])
     previous_wake = config.session.wake
+    def interrupt(*args, **kwargs):
+        raise OSError('interrupted')
+
+    with monkeypatch.context() as patch:
+        patch.setattr(sealing, 'checkpoint', interrupt)
+        with pytest.raises(OSError, match='interrupted'):
+            server.seal([], 'learned', 'nothing')
+    server.store.close()
     config.session.wake += 1
     server=MindServer(config)
     try:
-        # A larger default resumes the open wake (brief 79). Only an actual
-        # new conversation registration advances it and recovers the older wake.
         assert config.session.wake == previous_wake
-        from mind_server.capture_http import register
-        config.ingest.keys['test'].can = ['wake']
+        assert dict(kind='missing_seal', wake=previous_wake) in server.whoami()['findings']
         register(server.store, 'test', dict(wake=previous_wake + 1,
             conversation='next', client='fixture', transcript='next.jsonl'))
-        await server.call_tool('whoami',{})
+        result = await server.call_tool('whoami', {})
+        assert not result['passed']
+        assert dict(kind='missing_seal', wake=previous_wake) in result['findings']
         seals=[r['content']['seal'] for r in read_state(server.store)[0].values() if 'seal' in r.get('content',{})]
         assert seals and seals[0]['recovered'] and seals[0]['drained']['sweep']==1
     finally: server.store.close()

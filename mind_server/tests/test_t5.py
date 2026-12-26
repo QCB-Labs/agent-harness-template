@@ -95,7 +95,7 @@ def test_recall_bytes_labels_and_blobs(config):
     r=answer['records'][0]
     assert r['id']==blob and r['content']['size']==20000 and 'raw' not in r['content']
     assert r['content']['bytes_ref']['sha256']
-    assert s.recall('blobblobblob')['space']['matched']==0
+    assert s.recall('blobblobblob')['space']['matched']==1
 
 def budget_path(config):
     from pathlib import Path
