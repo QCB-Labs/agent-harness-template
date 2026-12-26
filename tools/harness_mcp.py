@@ -54,7 +54,7 @@ from tools.authority import session_active
 # Inbound mail: fetch, sanitise, classify, file. See tools/mail.py.
 from tools import mail as mail_module
 from tools import cards as cards_module
-from tools import names, profile, paths
+from tools import json_store, names, profile, paths
 from tools.credentials import get_agent_email
 from tools.phase import (
     ORIENT,
@@ -1912,21 +1912,14 @@ def _empty_map() -> dict[str, object]:
     return {"places": {}, "updated_at": None}
 
 
-def _load_map() -> dict[str, object]:
-    try:
-        with (REPO / names.memory("map.json")).open(encoding="utf-8") as f:
-            data = json.load(f)
-        if not isinstance(data, dict) or not isinstance(data.get("places"), dict):
-            return _empty_map()
-        return data
-    except (FileNotFoundError, json.JSONDecodeError, OSError):
-        return _empty_map()
+def _load_map(*, for_update: bool = False) -> dict[str, object]:
+    return json_store.load_store(
+        REPO / names.memory("map.json"), "places", _empty_map, for_update=for_update,
+    )
 
 
 def _save_map(data: dict[str, object]) -> None:
-    map_path = REPO / names.memory("map.json")
-    map_path.parent.mkdir(parents=True, exist_ok=True)
-    map_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    json_store.save_store(REPO / names.memory("map.json"), "places", data)
 
 
 @mcp.tool(name=names.tool("read_map"))
@@ -1989,7 +1982,7 @@ def update_map(places: list[dict[str, object]]) -> str:
     one pull is not proof it is gone.
     """
     with _file_lock("map"):
-        data = _load_map()
+        data = _load_map(for_update=True)
         stored = data["places"]
         added = 0
         updated = 0
@@ -2150,21 +2143,14 @@ def _empty_registry() -> dict[str, object]:
     return {"residents": {}, "updated_at": None}
 
 
-def _load_registry() -> dict[str, object]:
-    try:
-        with (REPO / names.memory("registry.json")).open(encoding="utf-8") as f:
-            data = json.load(f)
-        if not isinstance(data, dict) or not isinstance(data.get("residents"), dict):
-            return _empty_registry()
-        return data
-    except (FileNotFoundError, json.JSONDecodeError, OSError):
-        return _empty_registry()
+def _load_registry(*, for_update: bool = False) -> dict[str, object]:
+    return json_store.load_store(
+        REPO / names.memory("registry.json"), "residents", _empty_registry, for_update=for_update,
+    )
 
 
 def _save_registry(data: dict[str, object]) -> None:
-    reg_path = REPO / names.memory("registry.json")
-    reg_path.parent.mkdir(parents=True, exist_ok=True)
-    reg_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    json_store.save_store(REPO / names.memory("registry.json"), "residents", data)
 
 
 @mcp.tool(name=names.tool("read_registry"))
@@ -2279,7 +2265,7 @@ def upsert_resident(
         current_imp = impression
         first_met = today
 
-        reg_data = _load_registry()
+        reg_data = _load_registry(for_update=True)
         existing_reg_entry = reg_data.get("residents", {}).get(clean_handle)
 
         is_new = not dossier_path.exists() and existing_reg_entry is None
@@ -2496,21 +2482,14 @@ def _empty_almanac() -> dict[str, object]:
     return {"places": {}, "total_places": 0, "continents_count": 0, "updated_at": None}
 
 
-def _load_almanac() -> dict[str, object]:
-    try:
-        with (REPO / names.memory("almanac.json")).open(encoding="utf-8") as f:
-            data = json.load(f)
-        if not isinstance(data, dict) or not isinstance(data.get("places"), dict):
-            return _empty_almanac()
-        return data
-    except (FileNotFoundError, json.JSONDecodeError, OSError):
-        return _empty_almanac()
+def _load_almanac(*, for_update: bool = False) -> dict[str, object]:
+    return json_store.load_store(
+        REPO / names.memory("almanac.json"), "places", _empty_almanac, for_update=for_update,
+    )
 
 
 def _save_almanac(data: dict[str, object]) -> None:
-    almanac_path = REPO / names.memory("almanac.json")
-    almanac_path.parent.mkdir(parents=True, exist_ok=True)
-    almanac_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    json_store.save_store(REPO / names.memory("almanac.json"), "places", data)
 
 
 @mcp.tool(name=names.tool("list_continents"))
@@ -2652,7 +2631,7 @@ def update_almanac(places: list[dict[str, object]]) -> str:
     'owner', 'open_to_building', 'open_to_things', 'open_to_notes'.
     """
     with _file_lock("almanac"):
-        almanac = _load_almanac()
+        almanac = _load_almanac(for_update=True)
         places_dict = almanac.get("places", {})
         added = 0
         updated = 0
