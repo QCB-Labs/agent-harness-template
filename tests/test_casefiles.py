@@ -477,3 +477,39 @@ def test_the_row_mark_asks_about_is_the_row_the_casefile_records():
     marked, found = verdicts.mark(REPO, text, checked=lambda line, phrases: asked.append((line, phrases)) or False)
     assert found and asked
     assert asked == verdicts.flagged_lines(marked)
+
+
+def test_shared_false_positives_file_checks_the_named_source_only(cases):
+    wire = casefiles.resident("invented-audit")
+    other = casefiles.resident("invented-other")
+    for source in (wire, other):
+        casefiles.append_flags(source, "Audit", fixture_name("records/example.md"),
+                               [(f"Line {n}", "neutral") for n in range(1, 4)],
+                               when=datetime(2020, 1, 1, tzinfo=timezone.utc))
+    _judge(cases, casefiles.SHARED,
+           "## Evidence 2026-12-15: phrase describes a design, not a source\n"
+           "Covers: resident-invented-audit 1, 3\n## Notes\nCovers: resident-invented-other all")
+    assert casefiles.covered_rows(wire) == {
+        fixture_name(f"| records/example.md | neutral | Line {n} |") for n in (1, 3)}
+    assert casefiles.covered_rows(other) == set()
+
+
+def test_shared_file_name_alone_means_all_and_unions_with_own_file(cases):
+    source = casefiles.resident("invented-audit")
+    casefiles.append_flags(source, "Audit", fixture_name("records/example.md"),
+                           [(f"Line {n}", "neutral") for n in range(1, 4)],
+                           when=datetime(2020, 1, 1, tzinfo=timezone.utc))
+    _judge(cases, "resident-invented-audit.md", "## Evidence own\nCovers: 1")
+    _judge(cases, casefiles.SHARED, "## Evidence shared\nCovers: resident-invented-audit")
+    assert casefiles.covered_rows(source) == {
+        fixture_name(f"| records/example.md | neutral | Line {n} |") for n in (1, 2, 3)}
+
+
+def test_shared_file_bad_selection_logs_and_covers_nothing(cases, monkeypatch):
+    source = casefiles.resident("invented-audit")
+    casefiles.append_flags(source, "Audit", fixture_name("records/example.md"), [("Line 1", "neutral")])
+    _judge(cases, casefiles.SHARED, "## Evidence shared\nCovers: resident-invented-audit 3-1")
+    logged = []
+    monkeypatch.setattr(casefiles, "log_failure", lambda *args: logged.append(args))
+    assert casefiles.covered_rows(source) == set()
+    assert len(logged) == 1

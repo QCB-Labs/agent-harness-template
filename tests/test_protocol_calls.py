@@ -15,7 +15,6 @@ from tools import harness_mcp
 
 ROOT = Path(__file__).resolve().parents[1]
 SERVERS = {"harness": harness_mcp}
-MESSAGE_SOURCES = ["tools/harness_mcp.py", "tools/cards.py", "tools/goals.py", "tools/threads.py", "tools/commit.py", "tools/casefiles.py", "tools/verdicts.py"]
 
 
 def _registry() -> dict[str, dict[str, dict[str, set[str]]]]:
@@ -40,21 +39,34 @@ ANY_TOOL = {
 }
 
 
+# Quoted values and angle-bracket placeholders can contain delimiter characters.
+TOKENS = re.compile(r""" "(?:\\.|[^"\\])*" | '(?:\\.|[^'\\])*' | <[^<>\n]*> | [()[\]{},] """,
+                    re.VERBOSE | re.DOTALL)
+CLOSERS = {"(": ")", "[": "]", "{": "}"}
+
+
+def _outer_delimiters(text, start=0):
+    expected = []
+    for token in TOKENS.finditer(text, start):
+        value = token.group()
+        if value in CLOSERS:
+            expected.append(CLOSERS[value])
+        elif expected and value == expected[-1]:
+            expected.pop()
+        elif not expected and value in {",", ")"}:
+            yield token
+
+
 def _arguments(inside: str) -> list[str]:
     """Split a bracketed argument list on commas that are not nested."""
-    parts, depth, current = [], 0, ""
-    for char in inside:
-        if char in "([{<":
-            depth += 1
-        elif char in ")]}>":
-            depth -= 1
-        if char == "," and depth == 0:
-            parts.append(current.strip())
-            current = ""
-        else:
-            current += char
-    if current.strip():
-        parts.append(current.strip())
+    parts = []
+    start = 0
+    for token in _outer_delimiters(inside):
+        if token.group() == ",":
+            parts.append(inside[start:token.start()].strip())
+            start = token.end()
+    if inside[start:].strip():
+        parts.append(inside[start:].strip())
     return parts
 
 
@@ -64,10 +76,13 @@ def _problems(name: str, inside: str, spec: dict[str, set[str]]) -> list[str]:
         match = re.match(r"^(\w+)\s*=", argument)
         if not match:
             problems.append(f"argument `{argument}` has no name")
-        elif match.group(1) not in spec["all"]:
-            problems.append(f"`{match.group(1)}` is not a parameter of {name}")
-        else:
-            named.add(match.group(1))
+            continue
+        parameter = match.group(1)
+        if parameter in named:
+            problems.append(f"`{parameter}` is repeated in {name}")
+        if parameter not in spec["all"]:
+            problems.append(f"`{parameter}` is not a parameter of {name}")
+        named.add(parameter)
     missing = spec["required"] - named
     if missing:
         problems.append(f"required {sorted(missing)} not shown")
@@ -79,28 +94,76 @@ def _problems(name: str, inside: str, spec: dict[str, set[str]]) -> list[str]:
 PROTOCOL_FILES = ["AGENTS.md"] + sorted(
     path.relative_to(ROOT).as_posix() for path in (ROOT / ".agents" / "skills").glob("*/SKILL.md"))
 
+PROTOCOL_NAME = re.compile(r"\b(harness|market|square)\.([a-z_]\w*)(\s*\()?")
+MESSAGE_NAME = re.compile(
+    r"\b(?:(harness|market|square)\.)?(" + "|".join(sorted(ANY_TOOL)) + r")(\()"
+)
 
-def _protocol_calls() -> list[tuple[str, int, str, str, str]]:
-    calls = []
+
+def _shown_calls(text, names):
+    for match in names.finditer(text):
+        if match[3] is None:
+            yield match, None
+            continue
+        start = match.end()
+        for token in _outer_delimiters(text, start):
+            if token.group() == ")":
+                yield match, text[start:token.start()]
+                break
+        else:
+            yield match, None
+
+
+def _protocol_calls():
     for relative in PROTOCOL_FILES:
-        for number, line in enumerate((ROOT / relative).read_text(encoding="utf-8").splitlines(), start=1):
-            for match in re.finditer(r"\b(harness|market|square)\.([a-z_]+)(?:\(([^()]*)\))?", line):
-                # Square and Market are external servers, like the city.
-                if match.group(1) in REGISTRY:
-                    calls.append((relative, number, match.group(1), match.group(2), match.group(3)))
-    return calls
+        text = (ROOT / relative).read_text(encoding="utf-8")
+        for match, inside in _shown_calls(text, PROTOCOL_NAME):
+            # Square and Market are external servers, like the city.
+            if match[1] not in REGISTRY:
+                continue
+            if match[3] and inside is None:
+                problems = ["unclosed call"]
+            elif inside is not None and match[2] in REGISTRY[match[1]]:
+                problems = _problems(match[2], inside, REGISTRY[match[1]][match[2]])
+            else:
+                problems = []
+            yield relative, text.count("\n", 0, match.start()) + 1, match[1], match[2], problems
 
 
-def _message_calls() -> list[tuple[str, int, str, str]]:
-    pattern = re.compile(r"\b(" + "|".join(sorted(ANY_TOOL, key=len, reverse=True)) + r")\(([^()]*)\)")
-    calls = []
-    for relative in MESSAGE_SOURCES:
-        tree = ast.parse((ROOT / relative).read_text(encoding="utf-8"))
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Constant) and isinstance(node.value, str):
-                for match in pattern.finditer(node.value):
-                    calls.append((relative, node.lineno, match.group(1), match.group(2)))
-    return calls
+def _message_strings(tree):
+    fragments = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        if ast.get_docstring(node) is None:
+            continue
+        # FastMCP publishes tool docstrings as descriptions. Other docstrings
+        # describe implementation details and may contain Python declarations.
+        decorators = getattr(node, "decorator_list", [])
+        if not any(isinstance(d, ast.Call) and ast.unparse(d.func) == "mcp.tool" for d in decorators):
+            fragments.add(id(node.body[0].value))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.JoinedStr):
+            fragments.update(id(value) for value in node.values)
+            yield node.lineno, "".join(
+                value.value if isinstance(value, ast.Constant) else "<value>"
+                for value in node.values
+            )
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in fragments:
+            yield node.lineno, node.value
+
+
+def _message_calls():
+    for path in sorted((ROOT / "tools").rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8-sig"))
+        for line, message in _message_strings(tree):
+            for match, inside in _shown_calls(message, MESSAGE_NAME):
+                server = match[1] or path.stem.removesuffix("_mcp")
+                if server not in REGISTRY:
+                    server = "harness"
+                spec = REGISTRY[server].get(match[2], ANY_TOOL[match[2]])
+                yield path.relative_to(ROOT).as_posix(), line, match[2], inside, spec
 
 
 def test_protocol_names_only_tools_that_exist():
@@ -114,12 +177,10 @@ def test_protocol_names_only_tools_that_exist():
 
 def test_protocol_calls_can_be_made_as_written():
     faults = []
-    for relative, line, prefix, name, inside in _protocol_calls():
-        if inside is None or name not in REGISTRY[prefix]:
-            continue
-        for problem in _problems(name, inside, REGISTRY[prefix][name]):
-            faults.append(f"{relative}:{line} {prefix}.{name}({inside}): {problem}")
-    assert faults == []
+    for relative, line, prefix, name, problems in _protocol_calls():
+        for problem in problems:
+            faults.append(f"{relative}:{line} {prefix}.{name}: {problem}")
+    assert faults == [], "\n".join(faults)
 
 
 def test_every_skill_is_checked():
@@ -128,10 +189,11 @@ def test_every_skill_is_checked():
 
 def test_tool_messages_show_calls_that_can_be_made_as_written():
     faults = []
-    for relative, line, name, inside in _message_calls():
-        for problem in _problems(name, inside, ANY_TOOL[name]):
+    for relative, line, name, inside, spec in _message_calls():
+        problems = ["unclosed call"] if inside is None else _problems(name, inside, spec)
+        for problem in problems:
             faults.append(f"{relative}:{line} {name}({inside}): {problem}")
-    assert faults == []
+    assert faults == [], "\n".join(faults)
 
 
 @pytest.mark.parametrize(
@@ -145,3 +207,27 @@ def test_tool_messages_show_calls_that_can_be_made_as_written():
 )
 def test_the_checker_itself(inside, expected):
     assert _problems("read_card", inside, REGISTRY["harness"]["read_card"]) == expected
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("harness.read_card(\nwrong=1\n)", "wrong.*not a parameter"),
+    ("harness.read_card(card_id=harness.read_card(wrong=1))", "wrong.*not a parameter"),
+    ('harness.read_card(card_id="(x, y)", card_id="z")', "card_id.*repeated"),
+])
+def test_shown_calls_reject_bad_arguments(text, expected, tmp_path, monkeypatch):
+    protocol = tmp_path / "protocol.md"
+    protocol.write_text(text, encoding="utf-8")
+    monkeypatch.setitem(globals(), "PROTOCOL_FILES", [protocol])
+    with pytest.raises(AssertionError, match=expected):
+        test_protocol_calls_can_be_made_as_written()
+
+
+def test_message_guard_reads_interpolated_examples_from_extracted_modules(tmp_path, monkeypatch):
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    (tools / "extracted.py").write_text(
+        'message = f"""read_card(\nwrong={value})"""', encoding="utf-8"
+    )
+    monkeypatch.setitem(globals(), "ROOT", tmp_path)
+    with pytest.raises(AssertionError, match=r"extracted\.py:1 .*wrong.*not a parameter"):
+        test_tool_messages_show_calls_that_can_be_made_as_written()

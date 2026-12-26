@@ -128,12 +128,17 @@ def _run(root: Path, arguments: list[str], extra: dict | None = None,
     environment.update(extra or {})
     # Git never reads input here. Without this it inherits the MCP server's
     # stdin, the pipe the host talks to the harness on.
+    # Only commit and push have their output read as a message (a hook's
+    # refusal, push's reason), so only they get git's warnings mixed in.
+    # Everything else is parsed, and a warning there would read as data.
+    merged = arguments[1] in MESSAGE_COMMANDS
     return subprocess.run(arguments, cwd=root, env=environment, stdin=subprocess.DEVNULL,
                           stdout=subprocess.PIPE,
-                          # Porcelain output is a binary record stream: Git warnings
-                          # must not become part of its first path.
-                          stderr=subprocess.PIPE if arguments[1] == "status" else subprocess.STDOUT,
+                          stderr=subprocess.STDOUT if merged else subprocess.PIPE,
                           timeout=timeout)
+
+
+MESSAGE_COMMANDS = frozenset({"commit", "push"})
 
 
 TRACE_KEEP = 20

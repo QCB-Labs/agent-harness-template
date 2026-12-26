@@ -965,7 +965,7 @@ async def test_stdio_client_can_call_tools_end_to_end(tmp_path: Path) -> None:
     # operator authority gate, so a standalone copy needs them alongside it.
     for module in ("phase.py", "authority.py", "paths.py", "release.py",
                    "mail.py", "correspondents.py", "credentials.py",
-                   "canary_check.py", "profile.py", "names.py",
+                   "canary_check.py", "profile.py", "names.py", "json_store.py",
                    "outgoing_check.py", "cards.py", "stop_marker.py", "goals.py", "threads.py", "driver_record.py", "commit.py", "verdicts.py", "casefiles.py", "commit_scope.py", "my_record.py"):
         shutil.copy2(Path(harness_mcp.__file__).parent / module, tools_dir / module)
     # Reader descriptions come from settings, so this standalone server fixture
@@ -2084,14 +2084,75 @@ def test_update_almanac_skips_entries_without_id(isolated_repo: Path) -> None:
     assert len(data["places"]) == 1
 
 
-def test_update_almanac_malformed_json_recovers_gracefully(isolated_repo: Path) -> None:
-    mem = isolated_repo / names.dir_name("memory")
-    mem.mkdir(parents=True, exist_ok=True)
-    (mem / "almanac.json").write_text("{bad json", encoding="utf-8")
-    res = harness_mcp.update_almanac([{"id": 1, "name": "root"}])
-    assert "1 added" in res
-    data = json.loads((mem / "almanac.json").read_text(encoding="utf-8"))
-    assert "1" in data["places"]
+@pytest.fixture(params=["map", "registry", "almanac"])
+def store_update(request: pytest.FixtureRequest, isolated_repo: Path):
+    name = request.param
+    path = isolated_repo / names.memory(f"{name}.json")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if name == "registry":
+        return path, "residents", lambda: harness_mcp.upsert_resident("invented")
+    if name == "map":
+        return path, "places", lambda: harness_mcp.update_map([{"id": 1}])
+    return path, "places", lambda: harness_mcp.update_almanac([{"id": 1}])
+
+
+@pytest.mark.parametrize("raw", [b"{bad json", b"{}", b"\xff"])
+def test_partial_update_refuses_malformed_store(store_update, raw: bytes) -> None:
+    from tools import json_store
+
+    path, _, update = store_update
+    path.write_bytes(raw)
+    with pytest.raises(json_store.StoreReadError, match=path.name):
+        update()
+    assert path.read_bytes() == raw
+    assert list(path.parent.iterdir()) == [path]
+
+
+def test_display_store_decode_boundary(store_update) -> None:
+    path, key, _ = store_update
+    display = getattr(harness_mcp, f"_load_{path.stem}")
+    assert display()[key] == {}
+    path.write_bytes(b"{bad json")
+    assert display()[key] == {}
+    path.write_bytes(b"\xff")
+    with pytest.raises(UnicodeDecodeError):
+        display()
+
+
+def test_store_update_interrupted_before_replace(
+    store_update, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+    from tools import json_store
+
+    path, key, update = store_update
+    original = json.dumps({key: {"10": {"id": 10}}}).encode("utf-8")
+    path.write_bytes(original)
+    replace = os.replace
+
+    def interrupt(source, target):
+        if target == path:
+            assert source.parent == path.parent
+            assert json.loads(source.read_text(encoding="utf-8"))[key] != json.loads(original)[key]
+            raise OSError("interrupted replacement")
+        return replace(source, target)
+
+    monkeypatch.setattr(json_store.os, "replace", interrupt)
+    with pytest.raises(OSError, match="interrupted replacement"):
+        update()
+    assert path.read_bytes() == original
+    assert not list(path.parent.glob(f".{path.name}.*.tmp"))
+
+
+def test_json_store_save_store_refuses_corrupt_existing_file(tmp_path: Path) -> None:
+    from tools import json_store
+
+    path = tmp_path / "store.json"
+    path.write_bytes(b"{bad json")
+    with pytest.raises(json_store.StoreReadError, match=path.name):
+        json_store.save_store(path, "items", {"items": {"1": {"id": 1}}})
+    assert path.read_bytes() == b"{bad json"
+    assert list(tmp_path.iterdir()) == [path]
 
 
 def test_list_continents_returns_top_level_continents(isolated_repo: Path) -> None:

@@ -482,6 +482,40 @@ def test_git_never_inherits_the_servers_stdin(repo, monkeypatch):
     assert seen == [subprocess.DEVNULL, subprocess.DEVNULL]
 
 
+def test_a_git_warning_is_never_read_as_a_file_name(repo, monkeypatch):
+    # A warning git printed about an unreadable settings file must not be
+    # parsed as the first changed path or mixed into rev-parse output.
+    real = subprocess.run
+
+    def warning_git(arguments, **options):
+        result = real(arguments, **options)
+        warning = b'warning: unable to access a settings file: Permission denied\n'
+        if options.get('stderr') == subprocess.STDOUT:
+            result.stdout = warning + (result.stdout or b'')
+        elif options.get('stderr') == subprocess.PIPE:
+            result.stderr = warning + (result.stderr or b'')
+        return result
+    monkeypatch.setattr(commit.subprocess, 'run', warning_git)
+    result = h.commit_wake(files=['DIRECTIVES.md'], summary='Record wake')
+    assert result['status'] == 'COMMITTED', result
+    assert 'DIRECTIVES.md' in _committed(repo)
+
+
+def test_only_commit_and_push_mix_warnings_into_their_output(repo, monkeypatch):
+    seen = {}
+    real = subprocess.run
+
+    def spy(arguments, **options):
+        seen[arguments[1]] = options.get('stderr')
+        return real(arguments, **options)
+    monkeypatch.setattr(commit.subprocess, 'run', spy)
+    commit._run(repo, ['git', 'status', '--porcelain=v1', '-z'])
+    commit._run(repo, ['git', 'rev-parse', '--short', 'HEAD'])
+    commit._run(repo, ['git', 'commit', '--dry-run', '-m', 'x'])
+    assert seen == {'status': subprocess.PIPE, 'rev-parse': subprocess.PIPE,
+                    'commit': subprocess.STDOUT}
+
+
 def test_each_status_check_leaves_a_git_trace_outside_the_repository(repo, operator_logs, monkeypatch):
     caught = []
     monkeypatch.setattr(commit, '_write_timing', lambda root, line: caught.append(line))

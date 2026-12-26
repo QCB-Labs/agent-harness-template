@@ -10,6 +10,8 @@ Two files per source, in a folder outside the repository (paths.cases_dir):
 - ``<kind>-<key>.flags.md``: the harness's. One row appended per flag, with
   plain appends; earlier rows are never rewritten.
 - ``<kind>-<key>.md``: the operator's dated evidence, written by hand.
+  ``false-positives.md`` holds evidence for many sources at once, one
+  ``Covers: <kind>-<key> [rows]`` line per source.
   Only rows named by an evidence entry are checked. The harness reads this
   file and never writes it; agent text cannot supply evidence.
 
@@ -76,41 +78,72 @@ def log_failure(what: str, error: BaseException, repo: Path | None = None) -> No
         pass
 
 
+SHARED = "false-positives.md"
+_SELECTION = re.compile(
+    r"all|[1-9][0-9]*(?:\s*[-–]\s*[1-9][0-9]*)?(?:\s*,\s*[1-9][0-9]*(?:\s*[-–]\s*[1-9][0-9]*)?)*")
+
+
+def _selections(text: str, source: tuple[str, str] | None,
+                repo: Path | None) -> list[str]:
+    """Row selections from the Evidence entries of one operator file.
+
+    In a source's own file a Covers line is a selection ("all", "3",
+    "1-4, 7"). In the shared file (``false-positives.md``) it names the
+    source first: ``Covers: place-100 all``; only lines naming this source
+    count there."""
+    out: list[str] = []
+    active = False
+    for line in text.splitlines():
+        heading = re.match(r"^##(?:[ \t]+|$)(.*)", line)
+        if heading:
+            active = bool(re.match(r"Evidence(?:\b|$)", heading[1]))
+            continue
+        if not (active and line.startswith("Covers:")):
+            continue
+        value = line[len("Covers:"):].strip()
+        if source is not None:
+            name, _, rest = value.partition(" ")
+            if name != f"{source[0]}-{source[1]}":
+                continue
+            value = rest.strip() or "all"
+        if not _SELECTION.fullmatch(value):
+            log_failure("covered_rows Covers", ValueError("invalid row selection"), repo)
+            continue
+        ranges = [re.split(r"\s*[-–]\s*", item.strip())
+                  for item in value.split(",")] if value != "all" else []
+        if any(len(pair) == 2 and int(pair[0]) > int(pair[1]) for pair in ranges):
+            log_failure("covered_rows Covers", ValueError("descending range"), repo)
+            continue
+        out.append(value)
+    return out
+
+
 def covered_rows(source: tuple[str, str], repo: Path | None = None) -> set[str]:
-    """Row bodies named by Evidence entries in the operator's file. Fail open."""
+    """Row bodies named by Evidence entries in the operator's file for this
+    source, or in the shared false-positives file. Fail open."""
     try:
-        operator = judgement_path(source, repo)
-        if operator is None or not operator.is_file():
-            return set()
-        cutoff = operator.stat().st_mtime
-        evidence = operator.read_text(encoding="utf-8")
-        selections: list[str] = []
-        active = False
-        for line in evidence.splitlines():
-            heading = re.match(r"^##(?:[ \t]+|$)(.*)", line)
-            if heading:
-                active = bool(re.match(r"Evidence(?:\b|$)", heading[1]))
-            elif active and line.startswith("Covers:"):
-                value = line[len("Covers:"):].strip()
-                if value == "all" or re.fullmatch(
-                        r"[1-9][0-9]*(?:\s*[-–]\s*[1-9][0-9]*)?(?:\s*,\s*[1-9][0-9]*(?:\s*[-–]\s*[1-9][0-9]*)?)*", value):
-                    ranges = [re.split(r"\s*[-–]\s*", item.strip())
-                              for item in value.split(",")] if value != "all" else []
-                    if any(len(pair) == 2 and int(pair[0]) > int(pair[1]) for pair in ranges):
-                        log_failure("covered_rows Covers", ValueError("descending range"), repo)
-                    else:
-                        selections.append(value)
-                else:
-                    log_failure("covered_rows Covers", ValueError("invalid row selection"), repo)
+        # (selection, cutoff): "all" covers rows dated up to the file's mtime.
+        chosen: list[tuple[str, float]] = []
+        own = judgement_path(source, repo)
+        if own is not None and own.is_file():
+            cutoff = own.stat().st_mtime
+            chosen += [(v, cutoff) for v in _selections(own.read_text(encoding="utf-8"), None, repo)]
+        folder = _folder(repo)
+        shared = None if folder is None else folder / SHARED
+        if shared is not None and shared.is_file():
+            cutoff = shared.stat().st_mtime
+            chosen += [(v, cutoff) for v in _selections(shared.read_text(encoding="utf-8"), source, repo)]
         path = flags_path(source, repo)
-        if not selections or path is None or not path.is_file():
+        if not chosen or path is None or not path.is_file():
             return set()
         intervals = []
-        for value in selections:
+        alls = [cutoff for value, cutoff in chosen if value == "all"]
+        for value, _ in chosen:
             if value != "all":
                 for item in value.split(","):
                     pair = re.split(r"\s*[-–]\s*", item.strip())
                     intervals.append((int(pair[0]), int(pair[-1])))
+        latest_all = max(alls) if alls else None
         covered: set[str] = set()
         number = 0
         for line in path.read_text(encoding="utf-8").splitlines():
@@ -119,10 +152,10 @@ def covered_rows(source: tuple[str, str], repo: Path | None = None) -> set[str]:
                 continue
             number += 1
             named = any(lo <= number <= hi for lo, hi in intervals)
-            if not named and "all" in selections:
+            if not named and latest_all is not None:
                 stamp = line.split(" | ", 1)[0][2:]
                 dated = datetime.strptime(stamp, "%Y-%m-%d %H:%M").replace(tzinfo=timezone.utc)
-                named = dated.timestamp() <= cutoff
+                named = dated.timestamp() <= latest_all
             if named:
                 covered.add(body)
         return covered
