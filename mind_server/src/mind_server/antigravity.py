@@ -7,6 +7,8 @@ import re
 def tool_name(call):
     if call['name'] == 'call_mcp_tool':
         return call['args']['ServerName'] + '.' + call['args']['ToolName']
+    if call['name'] == 'read_resource' and call['args'].get('ServerName') == 'mind':
+        return 'mind.resource'  # the mind's own reads are never captured, like its tools
     return call['name']
 
 

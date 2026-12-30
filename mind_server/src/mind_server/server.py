@@ -345,7 +345,14 @@ class MindServer(FastMCP):
             return bool(registrations) and (
                 bound != current or current not in registrations
                 or (name != 'seal' and any(m['wake'] == wake for m in manifests(self.store))))
+        def sealed():
+            from .sealing import manifests
+            return (bound is not None and bound == current and name != 'seal'
+                    and any(m['wake'] == wake for m in manifests(self.store)))
         if wrong_conversation():
+            if sealed():  # rehearsal 3: the right conversation, after its seal
+                return dict(refused=True, failed_check='wake_sealed',
+                            reason='This wake is sealed; a new wake starts in a new conversation.')
             return dict(refused=True, failed_check='wrong_conversation')
         if not self.sessions.live(caller):
             return dict(refused=True, failed_check='unauthenticated')
