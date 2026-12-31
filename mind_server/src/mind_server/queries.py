@@ -54,8 +54,8 @@ def recent_observations(store, limit):
         # Brief 77 fix 3: say what can be cited. A placeholder (no content yet) never can;
         # once a later observation resolves it, point to that one. Statuses are the current
         # ones (status records applied), as the validator sees them.
-        from .capture import rebuild
-        captured = rebuild(store)
+        from .capture import observation_records
+        captured = observation_records(store)
         resolved_by = {r['resolves']: r['id'] for r in records.values()
                        if r['kind'] == 'observation' and r.get('resolves')}
         entries = []

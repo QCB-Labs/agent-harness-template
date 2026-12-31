@@ -88,6 +88,22 @@ def _write_observation(store, *, channel, source, raw=None, bytes_ref=None, doma
     return {'id': record['id'], 'at': record['at']}
 
 
+def _before_statuses(store, event, route=None, step=None):
+    from .capture import event_index, key as event_key
+    if not isinstance(event, dict) or not {'client', 'conversation', 'call', 'part'} <= event.keys():
+        return {}
+    try:
+        k = event_key(event)
+        index = event_index(store)
+        candidates = list(index.get(k, ()))
+        if route == 'hook' and step is not None:
+            fallback_key = (event['client'], event['conversation'], 'step-' + str(step), event['part'])
+            candidates.extend(index.get(fallback_key, ()))
+    except TypeError:
+        return {}
+    return {row['id']: row['status'] for row in candidates}
+
+
 def ingest(store, *, key, channel, source, event, status, route, raw=None, bytes_ref=None, cards=None, step=None, args=None):
     with store.lock:
         if getattr(store, 'unhealthy', False):
@@ -96,8 +112,7 @@ def ingest(store, *, key, channel, source, event, status, route, raw=None, bytes
         if blocked(store):
             raise Refused('integrity_failed', 'Repair integrity findings first.')
         input_body = dict(channel=channel, source=source, event=event, status=status, route=route, raw=raw, bytes_ref=bytes_ref, cards=cards, step=step, args=args)
-        from .capture import rebuild
-        before = {identifier: row['status'] for identifier, row in rebuild(store).items()}
+        before = _before_statuses(store, event, route=route, step=step)
         try:
             result, landed = _ingest(store, key=key, channel=channel, source=source, event=event, status=status, route=route, raw=raw, bytes_ref=bytes_ref, cards=cards, step=step)
         except Refused as error:
@@ -116,8 +131,7 @@ def trusted_ingest(store, *, recovery=False, **body):
     from .ingress import Request
     Request.model_validate(dict(key='sweep', **{k: body[k] for k in ('channel','source','event','status','route')}, cards=body.get('cards')))
     with store.lock:
-        from .capture import rebuild
-        before = {identifier: row['status'] for identifier, row in rebuild(store).items()}
+        before = _before_statuses(store, body['event'], route=body.get('route'), step=body.get('step'))
         result, landed = capture(store, recovery=recovery,
                                  **{k: body.get(k) for k in ('channel','source','event','status','route','raw','bytes_ref','cards','step')})
         audit_capture(store, body['event'], result, landed, before, body, trusted_replay=recovery)

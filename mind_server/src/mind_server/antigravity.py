@@ -21,8 +21,8 @@ def read(conversation, cursor, data, file, store, fallback=False):
     previous = {}
     steps, gaps = [], []
     offset = 0
-    from .capture import rebuild
-    records = rebuild(store)
+    from .capture import observation_records
+    records = observation_records(store)
     hooks = {row.get('step'): row['event'] for row in records.values()
              if row['event']['conversation'] == conversation}
     pending = []  # the latest planner step's calls whose results haven't been met yet

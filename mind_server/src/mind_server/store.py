@@ -17,6 +17,14 @@ class Refused(ValueError):
         super().__init__(reason)
 
 
+def stat_key(path):
+    try:
+        st = path.stat()
+        return (st.st_ino, st.st_size, st.st_mtime_ns)
+    except OSError:
+        return None
+
+
 def record_id(record, prefix):
     body = ({k: record.get(k) for k in ('from', 'to', 'card', 'index', 'type')}
             if record.get('kind') == 'link' else {k: v for k, v in record.items() if k != 'id'})
@@ -45,6 +53,10 @@ class Store:
     def _initialize(self, resume):
         config = self.config
         self.starting = True
+        self.event_index = {}
+        self.observation_records = {}
+        self.seen_ids = {}
+        self._file_cache = {}
         from .integrity import check_bytes, state_file
         self.integrity_findings, self.manifests = check_bytes(self)
         self.expected_ledgers = set(self.manifests[-1]['ledgers']) if self.manifests else set()
@@ -82,7 +94,8 @@ class Store:
             repair(self)
             for path in self.root.glob('*.jsonl'):
                 self._validate_header(path)
-                list(ledger_rows(path))
+                rows = list(ledger_rows(path))
+                self.seen_ids[path.stem] = {r['id'] for r in rows if 'id' in r}
         except (ValueError, OSError) as error:
             if 'unsupported schema_version' in str(error):
                 self.close()
@@ -108,9 +121,9 @@ class Store:
         from .tokens import restore
         self.issued_tokens = restore(self) if not self.integrity_findings else {}
         from .capture import rebuild, recover_resolutions
+        rebuild(self)
         if not self.integrity_findings:
             recover_resolutions(self)
-        rebuild(self)
         if self.anchor_repair is not None and (not self.integrity_findings or self.accepted):
             from .integrity import atomic
             atomic(Path(self.config.paths.state) / 'manifest-anchor.json', self.anchor_repair)
@@ -171,7 +184,35 @@ class Store:
                 raise OSError('Registered ledger is missing: ' + name)
             append_json(path, {'kind': 'ledger_header', 'schema_version': 8,
                                'ledger': name, 'created_at': utc_now()})
+            self.seen_ids.setdefault(name, set())
+            if name == 'manifests':
+                self._file_cache['manifests'] = (stat_key(path), [])
         return path
+
+    def _ensure_seen_ids(self, ledger, path):
+        seen = self.seen_ids.get(ledger)
+        if seen is None:
+            from .state import ledger_rows
+            seen = {r['id'] for r in ledger_rows(path) if 'id' in r} if path.exists() else set()
+            self.seen_ids[ledger] = seen
+        return seen
+
+    def _on_append(self, ledger, record, path):
+        self.seen_ids.setdefault(ledger, set()).add(record['id'])
+        if ledger == 'observations':
+            from .capture import apply_row
+            apply_row(self.event_index, self.observation_records, record)
+        elif ledger == 'manifests':
+            entry = self._file_cache.get('manifests')
+            if entry is not None:
+                rows = list(entry[1])
+                rows.append(record)
+                self._file_cache['manifests'] = (stat_key(path), rows)
+                self.manifests = list(rows)
+            else:
+                self._file_cache.pop('manifests', None)
+                if hasattr(self, 'manifests'):
+                    self.manifests.append(record)
 
     def guard(self):
         if self.unhealthy:
@@ -191,11 +232,12 @@ class Store:
                 if size(dict(record, id=identifier)) > max_bytes:
                     raise Refused('too_large', f'Whole stored record exceeds limits.max_inline_bytes ({max_bytes}).')
             path = self.ledger(ledger)
-            from .state import ledger_rows
-            if any(r.get('id') == identifier for r in ledger_rows(path)):
+            seen = self._ensure_seen_ids(ledger, path)
+            if identifier in seen:
                 raise Refused('id_collision', 'An id already exists in this ledger.')
             record = dict(record, id=identifier)
             append_json(path, record)
+            self._on_append(ledger, record, path)
             return record
 
     def record(self, caller, *, fields, ledger='observations', prefix='obs_', max_bytes=None):

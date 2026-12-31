@@ -24,8 +24,18 @@ def internal_observation(store, channel, raw, content, *, author=None):
 
 def manifests(store):
     from .state import ledger_rows
+    from .store import stat_key
     path = store.root / 'manifests.jsonl'
-    return list(ledger_rows(path)) if path.exists() else []
+    cache = getattr(store, '_file_cache', None)
+    sk = stat_key(path)
+    if cache is not None:
+        entry = cache.get('manifests')
+        if entry is not None and entry[0] == sk:
+            return list(entry[1])
+    rows = list(ledger_rows(path)) if path.exists() else []
+    if cache is not None:
+        cache['manifests'] = (stat_key(path), list(rows))
+    return rows
 
 
 def checkpoint(store, wake, closing, accepted=None, drained=None, *, before_manifest=None):

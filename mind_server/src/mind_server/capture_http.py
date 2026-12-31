@@ -22,14 +22,30 @@ class Registration(Wake):
 
 
 def mapping(store):
+    from .store import stat_key
     path = Path(store.config.paths.state) / 'wakes.json'
+    cache = getattr(store, '_file_cache', None)
+    sk = stat_key(path)
+    if cache is not None:
+        entry = cache.get('wakes')
+        if entry is not None and entry[0] == sk:
+            return {k: dict(v) for k, v in entry[1].items()}
     rows = json.loads(path.read_bytes()) if path.exists() else {}
     if not isinstance(rows, dict):
+        if cache is not None:
+            cache.pop('wakes', None)
         raise ValueError('Wake registry must be an object.')
-    registrations = [Registration.model_validate(row) for row in rows.values()]
-    if (any(key != row.conversation for key, row in zip(rows, registrations))
-            or len({row.wake for row in registrations}) != len(registrations)):
-        raise ValueError('Wake registry contains conflicting registrations.')
+    try:
+        registrations = [Registration.model_validate(row) for row in rows.values()]
+        if (any(key != row.conversation for key, row in zip(rows, registrations))
+                or len({row.wake for row in registrations}) != len(registrations)):
+            raise ValueError('Wake registry contains conflicting registrations.')
+    except ValueError:
+        if cache is not None:
+            cache.pop('wakes', None)
+        raise
+    if cache is not None:
+        cache['wakes'] = (stat_key(path), {k: dict(v) for k, v in rows.items()})
     return rows
 
 
@@ -57,13 +73,34 @@ def authenticate(store, authorization):
     if not authorization or not authorization.startswith('Bearer '):
         return None
     digest = hashlib.sha256(authorization[7:].encode()).hexdigest()
+    from .store import stat_key
     path = Path(store.config.paths.install) / 'ingest-keys.json'
-    try:
-        keys = json.loads(path.read_bytes())
-    except (OSError, ValueError):
+    cache = getattr(store, '_file_cache', None)
+    sk = stat_key(path)
+    if sk is None:
+        if cache is not None:
+            cache.pop('ingest_keys', None)
         return None
-    if not isinstance(keys, dict) or any(not isinstance(value, str) for value in keys.values()):
-        return None
+    keys = None
+    if cache is not None:
+        entry = cache.get('ingest_keys')
+        if entry is not None and entry[0] == sk:
+            keys = entry[1]
+            if keys is None:
+                return None
+    if keys is None:
+        try:
+            keys = json.loads(path.read_bytes())
+        except (OSError, ValueError):
+            if cache is not None:
+                cache['ingest_keys'] = (sk, None)
+            return None
+        if not isinstance(keys, dict) or any(not isinstance(value, str) for value in keys.values()):
+            if cache is not None:
+                cache['ingest_keys'] = (sk, None)
+            return None
+        if cache is not None:
+            cache['ingest_keys'] = (stat_key(path), keys)
     return next((name for name, expected in keys.items()
                  if secrets.compare_digest(digest, expected) and name in store.config.ingest.keys), None)
 
@@ -99,7 +136,12 @@ def register(store, key, body):
     elif wake.wake < store.config.session.wake:
         raise Refused('wake_order', 'Registration precedes the configured wake.')
     rows[wake.conversation] = dict(row, registered_at=utc_now())
-    atomic(Path(store.config.paths.state) / 'wakes.json', rows)
+    wakes_path = Path(store.config.paths.state) / 'wakes.json'
+    atomic(wakes_path, rows)
+    cache = getattr(store, '_file_cache', None)
+    if cache is not None:
+        from .store import stat_key
+        cache['wakes'] = (stat_key(wakes_path), {k: dict(v) for k, v in rows.items()})
     if (store.config.session.wake, store.config.session.session) != (wake.wake, wake.conversation):
         store.config.session.wake = wake.wake
         store.config.session.session = wake.conversation

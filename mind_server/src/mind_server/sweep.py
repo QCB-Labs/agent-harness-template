@@ -2,7 +2,7 @@
 import json
 from pathlib import Path
 from .capture_http import mapping
-from .capture import rebuild, change_status
+from .capture import event_index, observation_records, change_status
 from .state import ledger_rows
 from .integrity import atomic, digest
 from .server_io import utc_now
@@ -120,9 +120,8 @@ def sweep(store, wake, *, conversation_only=None, fallback=False, recovery=False
                 raw = json.dumps(raw, ensure_ascii=False)
             kind = 'self' if tool in config.memory_tools else config.capture.source_kinds.get(tool, 'site')
             from .capture import key, TRANSITIONS
-            rebuild(store)
             event = dict(client=row.get('client', 'fixture'), conversation=conversation, call=row['call'], part=row.get('part',0))
-            group = store.event_index.get(key(event), [])
+            group = event_index(store).get(key(event), [])
             if cursor.get('resweep') and group and status not in TRANSITIONS[group[0]['status']]:
                 audit_sweep(store, 'sweep_replay', conversation, recovery, output={'outcome': 'replayed'})
                 cursors[conversation] = dict(cursor, file=str(file), offset=end, prefix_sha256=digest(data[:end]))
@@ -154,7 +153,7 @@ def drain(store, wake=None, *, recovery=False):
         gaps = []
         registrations = mapping(store)
         unresolved = False
-        for row in rebuild(store).values():
+        for row in list(observation_records(store).values()):
             registered = registrations.get(row['event']['conversation'])
             row_wake = registered['wake'] if registered else row['author']['wake']
             if row_wake != wake:

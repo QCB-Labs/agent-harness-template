@@ -168,10 +168,10 @@ class MindServer(FastMCP):
         mind.propose(kind="belief", record={"domain":["world"], "derived_from":[], "claim_type":"absence", "null_token":"<returned null_token>", "provenance":{"type":"inference", "source":{"kind":"self"}}, "content":{"statement":"No match in the named search", "space":{"ledgers":["observations"], "kinds":None, "since":None, "include_superseded":False}}})
         """
         if self.config.capture.sweeper != 'none':
-            from .capture import rebuild
+            from .capture import observation_records
             from .sweep import sweep
             with self.store.lock:
-                records = rebuild(self.store)
+                records = observation_records(self.store)
                 conversations = set()
                 citations = record.get('derived_from', [])
                 for citation in citations if isinstance(citations, list) else []:
