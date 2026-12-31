@@ -527,3 +527,15 @@ async def test_benchmark_10mb_100_blobs_concurrent_burst(config):
         uv.should_exit = True
         thread.join(timeout=10)
         server.store.close()
+
+
+def test_validate_header_works_on_an_offline_view(config):
+    """The agent's offline recovery validates headers through a plain view (31 Dec, 83 recovery tests)."""
+    from types import SimpleNamespace
+    from mind_server.store import Store
+    server = MindServer(config)
+    root = server.store.root
+    server.store.close()
+    view = SimpleNamespace(config=config, root=root, integrity_failed=False)
+    for path in root.glob('*.jsonl'):
+        Store._validate_header(view, path)

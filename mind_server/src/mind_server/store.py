@@ -186,7 +186,10 @@ class Store:
         if (not isinstance(header, dict) or header.get('kind') != 'ledger_header' or header.get('schema_version') != 8
                 or header.get('ledger') != path.stem):
             raise ValueError(f'invalid ledger header: {path.name}')
-        self._validated_headers.add(path.stem)
+        # Offline tools (the agent's recovery) call this on a plain view without the cache.
+        cache = getattr(self, '_validated_headers', None)
+        if cache is not None:
+            cache.add(path.stem)
 
     def ledger(self, name):
         if not re.fullmatch(r'[a-z_]+', name):
