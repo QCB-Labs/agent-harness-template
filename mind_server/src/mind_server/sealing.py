@@ -63,8 +63,11 @@ def checkpoint(store, wake, closing, accepted=None, drained=None, *, before_mani
         result = store.append('manifests', row, 'man_')
         from .integrity import atomic
         raw = path.read_bytes()
-        atomic(Path(store.config.paths.state) / 'manifest-anchor.json',
+        anchor_path = Path(store.config.paths.state) / 'manifest-anchor.json'
+        atomic(anchor_path,
                dict(id=result['id'], sha256=digest(raw.splitlines(keepends=True)[-1]), offset=len(raw)))
+        if hasattr(store, '_record_aux_stat'):
+            store._record_aux_stat(anchor_path)
         from .wake import own_auxiliary_write
         own_auxiliary_write(store, 'manifest_anchor')
         store.audit(dict(at=utc_now(), call='checkpoint', manifest=result['id'], wake=wake, landed=[], refused=[]))
@@ -138,7 +141,10 @@ def finish(store, path, plan, landed, *, recovered=False, recovered_in=None, aut
     if not any(row.get('call') == 'checkpoint' and row.get('manifest') == manifest['id'] for row in audit):
         store.audit(dict(at=utc_now(), call='checkpoint', manifest=manifest['id'], wake=wake, landed=[], refused=[]))
     if store.anchor_repair is not None:
-        atomic(Path(store.config.paths.state) / 'manifest-anchor.json', store.anchor_repair)
+        anchor_path = Path(store.config.paths.state) / 'manifest-anchor.json'
+        atomic(anchor_path, store.anchor_repair)
+        if hasattr(store, '_record_aux_stat'):
+            store._record_aux_stat(anchor_path)
         from .wake import own_auxiliary_write
         own_auxiliary_write(store, 'manifest_anchor')
     end_replay(store, wake)
@@ -150,6 +156,8 @@ def finish(store, path, plan, landed, *, recovered=False, recovered_in=None, aut
     if not audited:
         store.audit(dict(at=utc_now(), call='seal/complete', manifest=manifest['id'], landed=landed, refused=[]))
     path.unlink(missing_ok=True)
+    if hasattr(store, 'record_file_stats'):
+        store.record_file_stats()
     return dict(seal=observation['id'], manifest=manifest['id'], kept=manifest['closing']['kept'])
 
 
@@ -285,4 +293,6 @@ def seal(store, keep, learned, not_owed, checked=None, emergency=False, landed=N
         plan = dict(request=request, closing=closing, prepared=prepared,
                     author=store.config.session.model_dump(), manual=False)
         atomic(path, plan)
+        if hasattr(store, 'record_file_stats'):
+            store.record_file_stats()
         return finish(store, path, plan, landed)

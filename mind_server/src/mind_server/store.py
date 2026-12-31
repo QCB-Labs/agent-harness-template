@@ -1,6 +1,8 @@
 """Append-only JSONL storage. No operation edits an existing record."""
+from contextlib import contextmanager
 import hashlib
 import json
+import os
 import re
 from pathlib import Path
 from threading import RLock
@@ -57,6 +59,8 @@ class Store:
         self.observation_records = {}
         self.seen_ids = {}
         self._file_cache = {}
+        self._file_stats = None
+        self._capture_verified = False
         from .integrity import check_bytes, state_file
         self.integrity_findings, self.manifests = check_bytes(self)
         self.expected_ledgers = set(self.manifests[-1]['ledgers']) if self.manifests else set()
@@ -131,6 +135,8 @@ class Store:
             own_auxiliary_write(self, 'manifest_anchor')
             self.audit(dict(at=utc_now(), call='repair_manifest_anchor', anchor=self.anchor_repair))
         self.starting = False
+        if not self.integrity_failed and not self.integrity_findings:
+            self.record_file_stats()
 
     def latch(self):
         self.unhealthy = True
@@ -187,7 +193,83 @@ class Store:
             self.seen_ids.setdefault(name, set())
             if name == 'manifests':
                 self._file_cache['manifests'] = (stat_key(path), [])
+            self._record_ledger_stat(path)
         return path
+
+    def _tracked_aux_paths(self):
+        state = Path(self.config.paths.state)
+        install = Path(self.config.paths.install)
+        return (
+            state / 'manifest-anchor.json',
+            state / 'wakes.json',
+            install / 'canaries.json',
+            install / 'foundation.json',
+            Path(self.config.foundation.path),
+        )
+
+    def _snapshot_stats(self):
+        ledgers = {}
+        if self.root.exists():
+            with os.scandir(self.root) as entries:
+                for entry in entries:
+                    if entry.name.endswith('.jsonl'):
+                        try:
+                            st = entry.stat()
+                            ledgers[entry.name] = (st.st_ino, st.st_size, st.st_mtime_ns)
+                        except OSError:
+                            ledgers[entry.name] = None
+        aux = {str(p): stat_key(p) for p in self._tracked_aux_paths()}
+        closings = {}
+        state = Path(self.config.paths.state)
+        if state.exists():
+            with os.scandir(state) as entries:
+                for entry in entries:
+                    if entry.name.startswith('closing-') and entry.name.endswith('.json'):
+                        try:
+                            st = entry.stat()
+                            closings[entry.name] = (st.st_ino, st.st_size, st.st_mtime_ns)
+                        except OSError:
+                            closings[entry.name] = None
+        return ledgers, aux, closings
+
+    def record_file_stats(self):
+        with self.lock:
+            self._file_stats = self._snapshot_stats()
+
+    def _record_ledger_stat(self, path):
+        if self._file_stats is not None:
+            self._file_stats[0][path.name] = stat_key(path)
+
+    def _record_aux_stat(self, path):
+        if self._file_stats is not None:
+            self._file_stats[1][str(path)] = stat_key(path)
+
+    def _stats_match(self):
+        if self._file_stats is None:
+            return False
+        return self._snapshot_stats() == self._file_stats
+
+    def verify_fast(self):
+        with self.lock:
+            if getattr(self, 'unhealthy', False):
+                return False
+            if self.integrity_failed:
+                return False
+            if getattr(self, 'accepted', None) or self.integrity_findings or not self._stats_match():
+                from .wake import refresh, soft
+                refresh(self)
+                return not getattr(self, 'unhealthy', False) and not self.integrity_failed and not soft(self)
+            return True
+
+    @contextmanager
+    def verified_capture(self):
+        with self.lock:
+            previous = self._capture_verified
+            self._capture_verified = True
+            try:
+                yield
+            finally:
+                self._capture_verified = previous
 
     def _ensure_seen_ids(self, ledger, path):
         seen = self.seen_ids.get(ledger)
@@ -213,6 +295,7 @@ class Store:
                 self._file_cache.pop('manifests', None)
                 if hasattr(self, 'manifests'):
                     self.manifests.append(record)
+        self._record_ledger_stat(path)
 
     def guard(self):
         if self.unhealthy:
@@ -222,10 +305,22 @@ class Store:
         if self.integrity_failed or soft(self):
             raise Refused('integrity_failed', 'Repair the ledgers before writing.')
 
+    def guard_fast(self):
+        if self.unhealthy:
+            raise Refused('writer_unhealthy', 'Restart after durable recovery before writing.')
+        if self.integrity_failed:
+            raise Refused('integrity_failed', 'Repair the ledgers before writing.')
+        if self._capture_verified:
+            return
+        if not self.verify_fast():
+            raise Refused('writer_unhealthy' if self.unhealthy else 'integrity_failed',
+                          'Restart after durable recovery before writing.' if self.unhealthy
+                          else 'Repair the ledgers before writing.')
+
     def append(self, ledger, record, prefix, max_bytes=None):
         with self.lock:
             if not getattr(self, 'starting', False) and ledger != 'refusals':
-                self.guard()
+                self.guard_fast()
             identifier = record_id(record, prefix)
             if max_bytes is not None:
                 from .budgets import size
@@ -253,7 +348,9 @@ class Store:
                 raise Refused('integrity_failed', 'No ledger writes in hard integrity mode.')
             from .auth import identity
             context = identity.get()
-            append_json(self.ledger('audit'), dict(entry, **(context or {})))
+            path = self.ledger('audit')
+            append_json(path, dict(entry, **(context or {})))
+            self._record_ledger_stat(path)
 
     def refusal(self, call, failure):
         output = {'refused': True, 'failed_check': failure.check,

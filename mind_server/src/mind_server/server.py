@@ -54,6 +54,8 @@ class MindServer(FastMCP):
         super().__init__('mind-server', host=config.bind.host, port=config.bind.port)
         if not self.store.integrity_failed and not self.store.unhealthy:
             self.store.audit({'at': utc_now(), 'startup': config.layers.model_dump()})
+            if not self.store.integrity_findings:
+                self.store.record_file_stats()
         from .wake import snapshot
         self.store.post_startup_snapshot = snapshot(self.store)
         from .capture_http import install

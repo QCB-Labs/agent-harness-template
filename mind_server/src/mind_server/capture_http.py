@@ -142,6 +142,8 @@ def register(store, key, body):
     if cache is not None:
         from .store import stat_key
         cache['wakes'] = (stat_key(wakes_path), {k: dict(v) for k, v in rows.items()})
+    if hasattr(store, '_record_aux_stat'):
+        store._record_aux_stat(wakes_path)
     if (store.config.session.wake, store.config.session.session) != (wake.wake, wake.conversation):
         store.config.session.wake = wake.wake
         store.config.session.session = wake.conversation
@@ -199,7 +201,7 @@ def install(server):
                     if key is None:
                         server.sessions.audit_refusal('unauthenticated')
                         return JSONResponse({'failed_check': 'unauthenticated'}, status_code=401)
-                    if blocked(store):
+                    if blocked(store) if path == '/wake' else not store.verify_fast():
                         return JSONResponse({'failed_check':'writer_unhealthy' if getattr(store,'unhealthy',False) else 'integrity_failed'}, status_code=503)
                     registration = mapping(store).get(capture_conversation) if capture_conversation is not None else None
                     admitted_wake = registration['wake'] if registration else store.config.session.wake
@@ -223,14 +225,14 @@ def install(server):
                             if authenticate(store, request.headers.get('authorization')) != key:
                                 server.sessions.audit_refusal('unauthenticated')
                                 return JSONResponse({'failed_check':'unauthenticated'}, status_code=401)
-                            if blocked(store):
+                            if blocked(store) if path == '/wake' else not store.verify_fast():
                                 return JSONResponse({'failed_check':'writer_unhealthy' if store.unhealthy else 'integrity_failed'}, status_code=503)
                             return refusal(store, path, Refused('schema', 'Invalid JSON.'), None)
                     with store.lock:
                         if authenticate(store, request.headers.get('authorization')) != key:
                             server.sessions.audit_refusal('unauthenticated')
                             return JSONResponse({'failed_check': 'unauthenticated'}, status_code=401)
-                        if blocked(store):
+                        if blocked(store) if path == '/wake' else not store.verify_fast():
                             return JSONResponse({'failed_check': 'writer_unhealthy' if store.unhealthy else 'integrity_failed'}, status_code=503)
                         if not isinstance(body, dict) or 'key' in body:
                             return refusal(store, path, Refused('schema', 'Expected an object without key.'), None)
@@ -244,7 +246,8 @@ def install(server):
                                 return refusal(store, path, Refused('wrong_conversation', 'Capture conversation does not match.'), None)
                             from .observations import ingest
                             try:
-                                result = ingest(store, key=key, **body)
+                                with store.verified_capture():
+                                    result = ingest(store, key=key, **body)
                             except TypeError:
                                 return refusal(store, path, Refused('schema', 'Unexpected or missing fields.'), body)
                             except Refused as error:

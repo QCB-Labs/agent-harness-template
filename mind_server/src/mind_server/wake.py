@@ -176,6 +176,8 @@ def refresh(store):
     if getattr(store, 'accepted', None) and not authorized(store, findings):
         store.accepted = None
     store.integrity_findings = findings
+    if not store.integrity_failed and not findings and hasattr(store, 'record_file_stats'):
+        store.record_file_stats()
     return findings
 
 
@@ -207,6 +209,8 @@ def recover_unsealed(store, wake, conversation, *, observation_author=None, befo
                 raise Refused('seal_in_progress', 'A different closing already exists.')
         else:
             atomic(path, plan)
+            if hasattr(store, 'record_file_stats'):
+                store.record_file_stats()
         return recover_wake(store, wake, conversation, plan=plan, observation_author=observation_author,
                             before_manifest=before_manifest)
 

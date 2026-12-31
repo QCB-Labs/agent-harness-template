@@ -86,7 +86,7 @@ def change_status(store, row, status, route, by=None, *, recovery=False):
 
 def capture(store, *, channel, source, event, status, route, raw, bytes_ref, cards, step, recovery=False):
     with store.lock:
-        store.guard()
+        store.guard_fast()
         from .observations import write_observation, BytesRef
         index = event_index(store)
         if route == 'hook' and step is not None and key(event) not in index:

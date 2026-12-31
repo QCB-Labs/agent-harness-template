@@ -37,7 +37,7 @@ def _ingest(store, *, key, channel, source, event, status, route, raw=None, byte
 def _write_observation(store, *, channel, source, raw=None, bytes_ref=None, domain=None,
                       event=None, status='delivered', route='model', cards=None, capture_fields=None):
     if not getattr(store, 'starting', False):
-        store.guard()
+        store.guard_fast()
     config = store.config
     if not config.layers.L1:
         raise Refused('layer_disabled', 'Observation writes are disabled.', 'Ask the operator to enable observation writes.')
@@ -106,24 +106,21 @@ def _before_statuses(store, event, route=None, step=None):
 
 def ingest(store, *, key, channel, source, event, status, route, raw=None, bytes_ref=None, cards=None, step=None, args=None):
     with store.lock:
-        if getattr(store, 'unhealthy', False):
-            raise Refused('writer_unhealthy', 'Restart after durable recovery before writing.')
-        from .capture_http import blocked
-        if blocked(store):
-            raise Refused('integrity_failed', 'Repair integrity findings first.')
+        store.guard_fast()
         input_body = dict(channel=channel, source=source, event=event, status=status, route=route, raw=raw, bytes_ref=bytes_ref, cards=cards, step=step, args=args)
         before = _before_statuses(store, event, route=route, step=step)
-        try:
-            result, landed = _ingest(store, key=key, channel=channel, source=source, event=event, status=status, route=route, raw=raw, bytes_ref=bytes_ref, cards=cards, step=step)
-        except Refused as error:
-            output, identifier = store.refusal('/ingest', error)
-            if error.check == 'refused_transition':
-                output = dict(id=error.observation_id, outcome='refused_transition')
-            error.response = output
-            store.audit(dict(at=utc_now(), call='/ingest', input=input_body, output=output, landed=[], refused=[identifier]))
-            raise
-        audit_capture(store, event, result, landed, before, input_body)
-        return result
+        with store.verified_capture():
+            try:
+                result, landed = _ingest(store, key=key, channel=channel, source=source, event=event, status=status, route=route, raw=raw, bytes_ref=bytes_ref, cards=cards, step=step)
+            except Refused as error:
+                output, identifier = store.refusal('/ingest', error)
+                if error.check == 'refused_transition':
+                    output = dict(id=error.observation_id, outcome='refused_transition')
+                error.response = output
+                store.audit(dict(at=utc_now(), call='/ingest', input=input_body, output=output, landed=[], refused=[identifier]))
+                raise
+            audit_capture(store, event, result, landed, before, input_body)
+            return result
 
 
 def trusted_ingest(store, *, recovery=False, **body):
@@ -131,11 +128,13 @@ def trusted_ingest(store, *, recovery=False, **body):
     from .ingress import Request
     Request.model_validate(dict(key='sweep', **{k: body[k] for k in ('channel','source','event','status','route')}, cards=body.get('cards')))
     with store.lock:
+        store.guard_fast()
         before = _before_statuses(store, body['event'], route=body.get('route'), step=body.get('step'))
-        result, landed = capture(store, recovery=recovery,
-                                 **{k: body.get(k) for k in ('channel','source','event','status','route','raw','bytes_ref','cards','step')})
-        audit_capture(store, body['event'], result, landed, before, body, trusted_replay=recovery)
-        return result
+        with store.verified_capture():
+            result, landed = capture(store, recovery=recovery,
+                                     **{k: body.get(k) for k in ('channel','source','event','status','route','raw','bytes_ref','cards','step')})
+            audit_capture(store, body['event'], result, landed, before, body, trusted_replay=recovery)
+            return result
 
 
 def audit_capture(store, event, result, landed, before, input_body, *, trusted_replay=False):
