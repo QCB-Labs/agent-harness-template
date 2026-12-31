@@ -397,8 +397,11 @@ class MindServer(FastMCP):
                     return self.whoami()
                 return dict(refused=True, failed_check='writer_unhealthy', reason='Restart after durable recovery before writing.')
             from .wake import refresh, soft
-            with self.store.lock:
-                refresh(self.store)
+            if name in ('seal', 'read_blob'):
+                with self.store.lock:
+                    refresh(self.store)
+            elif name != 'whoami':
+                self.store.verify_fast()
             if self.store.integrity_failed:
                 if name == 'whoami':
                     return self.whoami()
@@ -428,6 +431,8 @@ class MindServer(FastMCP):
                         result = self.whoami()
                         landed.extend(getattr(self.store, 'check_landed', []))
                         self.store.check_landed = []
+                elif name == 'propose':
+                    result = self.propose(**arguments)
                 else:
                     result = getattr(self, name)(**arguments)
                 if name == 'recall' and 'null_token' in result:
@@ -439,7 +444,12 @@ class MindServer(FastMCP):
                     landed.append(result['id'])
                     if name == 'propose':
                         with self.store.lock:
-                            landed.extend(link['id'] for link in all_records(self.store)[1] if link['from'] == result['id'])
+                            recent_links = getattr(self.store, '_last_propose_links', None)
+                            if recent_links is not None and recent_links[0] == result['id']:
+                                landed.extend(recent_links[1])
+                                self.store._last_propose_links = None
+                            else:
+                                landed.extend(link['id'] for link in all_records(self.store)[1] if link['from'] == result['id'])
             except ValidationError as error:
                 result, identifier = self.store.refusal(name, Refused('schema', schema_reason(error, arguments, schema)))
                 refused.append(identifier)

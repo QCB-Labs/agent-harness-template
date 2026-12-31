@@ -26,7 +26,7 @@ def ref_id(ref):
     return ref if isinstance(ref, str) else ref['id']
 
 
-def prepare(store, kind, record):
+def prepare(store, kind, record, *, _return_state=False):
     store.guard_fast()
     if not store.config.layers.L2:
         raise Refused('layer_disabled', 'Proposal writes are disabled.')
@@ -89,7 +89,7 @@ def prepare(store, kind, record):
         if prov['source']['kind'] == 'operator':
             raise Refused('operator_ruling_unsigned','Operator rulings require signing.')
     with store.lock:
-        records, _ = all_records(store)
+        records, links = all_records(store)
         if 'contests' in record and 'supersedes' in record:
             raise Refused('contest_and_supersede','Choose one relationship.')
         for rel, check in [('contests','cannot_contest'),('supersedes','cannot_supersede')]:
@@ -146,29 +146,36 @@ def prepare(store, kind, record):
         row = {**{'claimed_' + k: v for k, v in claims.items()}, **fields}
         if size(dict(row, id=record_id(row, prefix))) > store.config.limits.max_inline_bytes:
             raise Refused('too_large', 'Whole stored record exceeds limits.max_inline_bytes.')
-        return ledger, prefix, row
+        prepared = (ledger, prefix, row)
+        return (prepared, (records, links)) if _return_state else prepared
 
 
-def land(store, prepared, *, retry=False):
+def land(store, prepared, *, retry=False, state=None):
     from .state import derived_link
     from .associations import automatic_from
     from .store import record_id
     ledger, prefix, row = prepared
-    records, links = all_records(store)
+    records, links = all_records(store) if state is None else state
     identifier = record_id(row, prefix)
     landed = records.get(identifier) if retry else None
     if landed is None:
         landed = store.append(ledger, row, prefix, max_bytes=store.config.limits.max_inline_bytes)
     existing = {link['id'] for link in links}
+    created_links = []
     for link in [*(derived_link(landed, index, ref) for index, ref in enumerate(row['derived_from'])),
                  *automatic_from(store, landed, records)]:
         identifier = record_id(link, 'lnk_')
         if identifier not in existing:
             result = store.append('links', link, 'lnk_')
             existing.add(result['id'])
+            created_links.append(result['id'])
+        else:
+            created_links.append(identifier)
+    store._last_propose_links = (landed['id'], created_links)
     return {'id': landed['id'], 'at': landed['at']}
 
 
 def propose(store, kind, record):
     with store.lock:
-        return land(store, prepare(store, kind, record))
+        prepared, state = prepare(store, kind, record, _return_state=True)
+        return land(store, prepared, state=state)

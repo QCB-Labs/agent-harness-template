@@ -19,21 +19,24 @@ def snapshot(store, strict=False):
     return result
 
 
-def details(store):
-    findings, manifests = check_bytes(store)
+def details(store, cache=None):
+    from .integrity import RefreshCache
+    cache = RefreshCache() if cache is None else cache
+    findings, manifests = check_bytes(store, cache=cache)
     integrity = any(f.get('status') != 'accepted' for f in findings)
     foundation = view(store)
     if foundation['error']:
         findings.append(dict(kind='foundation', reason=foundation['error'],
                              sha256=foundation['sha256'], path=store.config.foundation.path))
     records = []
-    try:
-        for path in sorted(store.root.glob('*.jsonl')):
-            if path.stem != 'audit':
-                records.extend(ledger_rows(path))
-    except (ValueError, OSError) as error:
-        findings.append(dict(kind='parse_failure', reason=str(error)))
-        return findings, manifests, [], [], True
+    for path in sorted(store.root.glob('*.jsonl')):
+        if path.stem != 'audit':
+            scan = cache.ledger(store, path.stem)
+            if scan.read_error is not None or scan.parse_error is not None:
+                error = scan.read_error or scan.parse_error
+                findings.append(dict(kind='parse_failure', reason=str(error)))
+                return findings, manifests, [], [], True
+            records.extend(scan.rows)
     seals = [r['content']['seal'] for r in records
              if r.get('kind') == 'observation' and 'seal' in r.get('content', {})]
     named = {seal['manifest'] for seal in seals}
@@ -144,10 +147,10 @@ def registration_findings(store, manifests):
     return [dict(kind='wake_registration_overlap', wakes=active)] if len(active) > 1 else []
 
 
-def refresh(store):
+def refresh(store, cache=None):
     from .integrity import RefreshCache, required_findings
     from .sealing import closing_plans
-    cache = RefreshCache()
+    cache = RefreshCache() if cache is None else cache
     findings, manifests = check_bytes(store, cache=cache)
     store.manifests = manifests
     _, invalid_closings = closing_plans(store)
@@ -232,7 +235,9 @@ def recover_unsealed(store, wake, conversation, *, observation_author=None, befo
 
 def check(store):
     with store.lock:
-        refresh(store)
+        from .integrity import RefreshCache
+        cache = RefreshCache()
+        refresh(store, cache=cache)
         if store.integrity_failed:
             from .integrity import state_file
             result = dict(wake=store.config.session.wake, findings=store.integrity_findings, passed=False)
@@ -244,8 +249,8 @@ def check(store):
                 result.update(findings=store.integrity_findings, passed=False)
             return result
         from .sealing import seal_observation, internal_observation
-        findings, manifests, dangling, unsealed, integrity = details(store)
-        accepted = store.accepted if authorized(store, findings) else None
+        findings, manifests, dangling, unsealed, integrity = details(store, cache=cache)
+        accepted = store.accepted if authorized(store, findings, cache=cache) else None
         landed = []
         if not soft(store):
             if accepted:

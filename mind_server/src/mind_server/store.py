@@ -27,6 +27,14 @@ def stat_key(path):
         return None
 
 
+def _fast_stat(path):
+    try:
+        st = path.stat()
+        return (st.st_size, st.st_mtime_ns)
+    except OSError:
+        return None
+
+
 def record_id(record, prefix):
     body = ({k: record.get(k) for k in ('from', 'to', 'card', 'index', 'type')}
             if record.get('kind') == 'link' else {k: v for k, v in record.items() if k != 'id'})
@@ -61,6 +69,7 @@ class Store:
         self._file_cache = {}
         self._file_stats = None
         self._capture_verified = False
+        self._validated_headers = set()
         from .integrity import check_bytes, state_file
         self.integrity_findings, self.manifests = check_bytes(self)
         self.expected_ledgers = set(self.manifests[-1]['ledgers']) if self.manifests else set()
@@ -177,13 +186,17 @@ class Store:
         if (not isinstance(header, dict) or header.get('kind') != 'ledger_header' or header.get('schema_version') != 8
                 or header.get('ledger') != path.stem):
             raise ValueError(f'invalid ledger header: {path.name}')
+        self._validated_headers.add(path.stem)
 
     def ledger(self, name):
         if not re.fullmatch(r'[a-z_]+', name):
             raise ValueError('invalid ledger name')
         path = self.root / f'{name}.jsonl'
+        if name in self._validated_headers and self._file_stats is not None and path.name in self._file_stats[0]:
+            return path
         if path.exists():
-            self._validate_header(path)
+            if name not in self._validated_headers:
+                self._validate_header(path)
         else:
             from .canaries import registered
             if registered(self, name) or name in self.expected_ledgers:
@@ -191,6 +204,7 @@ class Store:
             append_json(path, {'kind': 'ledger_header', 'schema_version': 8,
                                'ledger': name, 'created_at': utc_now()})
             self.seen_ids.setdefault(name, set())
+            self._validated_headers.add(name)
             if name == 'manifests':
                 self._file_cache['manifests'] = (stat_key(path), [])
             self._record_ledger_stat(path)
@@ -215,10 +229,10 @@ class Store:
                     if entry.name.endswith('.jsonl'):
                         try:
                             st = entry.stat()
-                            ledgers[entry.name] = (st.st_ino, st.st_size, st.st_mtime_ns)
+                            ledgers[entry.name] = (st.st_size, st.st_mtime_ns)
                         except OSError:
                             ledgers[entry.name] = None
-        aux = {str(p): stat_key(p) for p in self._tracked_aux_paths()}
+        aux = {str(p): _fast_stat(p) for p in self._tracked_aux_paths()}
         closings = {}
         state = Path(self.config.paths.state)
         if state.exists():
@@ -227,7 +241,7 @@ class Store:
                     if entry.name.startswith('closing-') and entry.name.endswith('.json'):
                         try:
                             st = entry.stat()
-                            closings[entry.name] = (st.st_ino, st.st_size, st.st_mtime_ns)
+                            closings[entry.name] = (st.st_size, st.st_mtime_ns)
                         except OSError:
                             closings[entry.name] = None
         return ledgers, aux, closings
@@ -238,11 +252,11 @@ class Store:
 
     def _record_ledger_stat(self, path):
         if self._file_stats is not None:
-            self._file_stats[0][path.name] = stat_key(path)
+            self._file_stats[0][path.name] = _fast_stat(path)
 
     def _record_aux_stat(self, path):
         if self._file_stats is not None:
-            self._file_stats[1][str(path)] = stat_key(path)
+            self._file_stats[1][str(path)] = _fast_stat(path)
 
     def _stats_match(self):
         if self._file_stats is None:
@@ -256,6 +270,7 @@ class Store:
             if self.integrity_failed:
                 return False
             if getattr(self, 'accepted', None) or self.integrity_findings or not self._stats_match():
+                self._validated_headers.clear()
                 from .wake import refresh, soft
                 refresh(self)
                 return not getattr(self, 'unhealthy', False) and not self.integrity_failed and not soft(self)
