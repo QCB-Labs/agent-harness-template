@@ -1,4 +1,5 @@
 """Fixture and Antigravity transcript sweeping and checkpoint-window accounting."""
+from contextlib import nullcontext
 import json
 from pathlib import Path
 from .capture_http import mapping
@@ -60,89 +61,104 @@ def audit_sweep(store, call, conversation, recovery, **details):
 def sweep(store, wake, *, conversation_only=None, fallback=False, recovery=False):
     config = store.config
     path = Path(config.paths.state) / 'cursors.json'
-    cursors = json.loads(path.read_bytes()) if path.exists() else {}
-    gaps = []
-    changed_gaps = []
-    for conversation, registration in mapping(store).items():
-        if registration['wake'] != wake or (conversation_only is not None and conversation != conversation_only):
-            continue
+    lock = getattr(store, 'lock', nullcontext())
+    with lock:
+        cursors = json.loads(path.read_bytes()) if path.exists() else {}
+        cursors_dirty = False
+        gaps = []
+        changed_gaps = []
         try:
-            file = transcript_path(config, registration)
-        except (OSError, ValueError, RuntimeError):
-            gaps.append({'conversation': conversation, 'reason': 'transcript_outside_scope'})
-            continue
-        cursor = cursors.get(conversation, {'file': str(file), 'offset': 0, 'generation': 0})
-        try:
-            data = file.read_bytes()
-        except OSError:
-            gaps.append({'conversation': conversation, 'reason': 'transcript_missing'})
-            continue
-        replaced = (cursor['file'] != str(file) or len(data) < cursor['offset'] or
-                    cursor.get('prefix_sha256', digest(data[:cursor['offset']])) != digest(data[:cursor['offset']]))
-        cursor.setdefault('generation', 0)
-        if replaced:
-            gap = dict(conversation=conversation, reason='transcript_changed',
-                       offset=cursor['offset'], prefix_sha256=cursor.get('prefix_sha256'),
-                       generation=cursor['generation'])
-            already = any(row.get('gap', {}).get('reason') == 'transcript_changed'
-                          and row['gap'].get('conversation') == conversation
-                          and row['gap'].get('generation') == cursor['generation']
-                          for row in ledger_rows(store.root / 'audit.jsonl'))
-            if not already:
-                audit_sweep(store, 'sweep_gap', conversation, recovery, gap=gap)
-            changed_gaps.append(gap)
-            cursor = dict(file=str(file), offset=0, prefix_sha256=digest(b''),
-                          generation=cursor['generation'] + 1, resweep=True)
-            cursors[conversation] = cursor
-            atomic(path,cursors)
-        if registration['client'] == 'antigravity':
-            from .antigravity import read
-            steps, read_gaps = read(conversation, cursor, data, file, store, fallback=fallback)
-        else:
-            steps, read_gaps = read_fixture(conversation, cursor, data)
-        gaps.extend(read_gaps)
-        handled = bool(read_gaps)
-        for index, (row, end) in enumerate(steps):
-            tool = row['tool']
-            if tool == 'mind.seal' and successful_seal(row):
-                break
-            if tool.startswith('mind.') or tool in config.capture.ignore_tools:
-                cursors[conversation] = dict(cursor, file=str(file), offset=end, prefix_sha256=digest(data[:end]))
+            for conversation, registration in mapping(store).items():
+                if registration['wake'] != wake or (conversation_only is not None and conversation != conversation_only):
+                    continue
+                try:
+                    file = transcript_path(config, registration)
+                except (OSError, ValueError, RuntimeError):
+                    gaps.append({'conversation': conversation, 'reason': 'transcript_outside_scope'})
+                    continue
+                cursor = dict(cursors.get(conversation, {'file': str(file), 'offset': 0, 'generation': 0}))
+                try:
+                    data = file.read_bytes()
+                except OSError:
+                    gaps.append({'conversation': conversation, 'reason': 'transcript_missing'})
+                    continue
+                replaced = (cursor['file'] != str(file) or len(data) < cursor['offset'] or
+                            cursor.get('prefix_sha256', digest(data[:cursor['offset']])) != digest(data[:cursor['offset']]))
+                cursor.setdefault('generation', 0)
+                conv_dirty = False
+                if replaced:
+                    gap = dict(conversation=conversation, reason='transcript_changed',
+                               offset=cursor['offset'], prefix_sha256=cursor.get('prefix_sha256'),
+                               generation=cursor['generation'])
+                    already = any(row.get('gap', {}).get('reason') == 'transcript_changed'
+                                  and row['gap'].get('conversation') == conversation
+                                  and row['gap'].get('generation') == cursor['generation']
+                                  for row in ledger_rows(store.root / 'audit.jsonl'))
+                    if not already:
+                        audit_sweep(store, 'sweep_gap', conversation, recovery, gap=gap)
+                    changed_gaps.append(gap)
+                    cursor = dict(file=str(file), offset=0, prefix_sha256=digest(b''),
+                                  generation=cursor['generation'] + 1, resweep=True)
+                    cursors[conversation] = cursor
+                    atomic(path, cursors)
+                if registration['client'] == 'antigravity':
+                    from .antigravity import read
+                    steps, read_gaps = read(conversation, cursor, data, file, store, fallback=fallback)
+                else:
+                    steps, read_gaps = read_fixture(conversation, cursor, data)
+                gaps.extend(read_gaps)
+                handled = bool(read_gaps)
+                try:
+                    for index, (row, end) in enumerate(steps):
+                        tool = row['tool']
+                        if tool == 'mind.seal' and successful_seal(row):
+                            break
+                        if tool.startswith('mind.') or tool in config.capture.ignore_tools:
+                            cursor = dict(cursor, file=str(file), offset=end)
+                            conv_dirty = True
+                            cursors_dirty = True
+                            continue
+                        missing = row.get('result') is None and 'error' not in row
+                        if missing and index == len(steps) - 1:
+                            break
+                        handled = True
+                        status = 'failed' if 'error' in row else ('missing_result' if missing else 'delivered')
+                        raw = None if missing else row.get('error', row.get('result'))
+                        if raw is not None and not isinstance(raw, str):
+                            raw = json.dumps(raw, ensure_ascii=False)
+                        kind = 'self' if tool in config.memory_tools else config.capture.source_kinds.get(tool, 'site')
+                        from .capture import key, TRANSITIONS
+                        event = dict(client=row.get('client', 'fixture'), conversation=conversation, call=row['call'], part=row.get('part', 0))
+                        group = event_index(store).get(key(event), [])
+                        if cursor.get('resweep') and group and status not in TRANSITIONS[group[0]['status']]:
+                            audit_sweep(store, 'sweep_replay', conversation, recovery, output={'outcome': 'replayed'})
+                            cursor = dict(cursor, file=str(file), offset=end)
+                            conv_dirty = True
+                            cursors_dirty = True
+                            continue
+                        from .observations import trusted_ingest
+                        try:
+                            trusted_ingest(store, recovery=recovery, channel='tool:' + tool, source={'kind': kind},
+                                           event=event, raw=raw, status=status, route='sweep',
+                                           cards=row.get('cards'), step=row['step'])
+                        except (Refused, OSError) as error:
+                            gaps.append({'conversation': conversation, 'reason': str(error), 'offset': cursor['offset']})
+                            break
+                        cursor = dict(cursor, file=str(file), offset=end)
+                        conv_dirty = True
+                        cursors_dirty = True
+                finally:
+                    if conv_dirty:
+                        cursor['prefix_sha256'] = digest(data[:cursor['offset']])
+                        cursors[conversation] = cursor
+                if not handled:
+                    audit_sweep(store, 'sweep_read', conversation, recovery)
+        finally:
+            if cursors_dirty:
                 atomic(path, cursors)
-                continue
-            missing = row.get('result') is None and 'error' not in row
-            if missing and index == len(steps) - 1:
-                break
-            handled = True
-            status = 'failed' if 'error' in row else ('missing_result' if missing else 'delivered')
-            raw = None if missing else row.get('error', row.get('result'))
-            if raw is not None and not isinstance(raw, str):
-                raw = json.dumps(raw, ensure_ascii=False)
-            kind = 'self' if tool in config.memory_tools else config.capture.source_kinds.get(tool, 'site')
-            from .capture import key, TRANSITIONS
-            event = dict(client=row.get('client', 'fixture'), conversation=conversation, call=row['call'], part=row.get('part',0))
-            group = event_index(store).get(key(event), [])
-            if cursor.get('resweep') and group and status not in TRANSITIONS[group[0]['status']]:
-                audit_sweep(store, 'sweep_replay', conversation, recovery, output={'outcome': 'replayed'})
-                cursors[conversation] = dict(cursor, file=str(file), offset=end, prefix_sha256=digest(data[:end]))
-                atomic(path,cursors)
-                continue
-            from .observations import trusted_ingest
-            try:
-                trusted_ingest(store, recovery=recovery, channel='tool:' + tool, source={'kind': kind},
-                               event=event, raw=raw, status=status, route='sweep',
-                               cards=row.get('cards'), step=row['step'])
-            except (Refused, OSError) as error:
-                gaps.append({'conversation': conversation, 'reason': str(error), 'offset': cursor['offset']})
-                break
-            cursors[conversation] = dict(cursor, file=str(file), offset=end, prefix_sha256=digest(data[:end]))
-            atomic(path, cursors)
-            cursor = cursors[conversation]
-        if not handled:
-            audit_sweep(store, 'sweep_read', conversation, recovery)
-    for gap in gaps:
-        audit_sweep(store, 'sweep_gap', gap['conversation'], recovery, gap=gap)
-    return gaps + changed_gaps
+        for gap in gaps:
+            audit_sweep(store, 'sweep_gap', gap['conversation'], recovery, gap=gap)
+        return gaps + changed_gaps
 
 def drain(store, wake=None, *, recovery=False):
     wake = store.config.session.wake if wake is None else wake
