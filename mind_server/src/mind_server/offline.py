@@ -10,28 +10,36 @@ from .state import ledger_rows
 
 
 def scan(config):
+    from .integrity import RefreshCache
+    from .canaries import verify_canaries
     store = SimpleNamespace(config=config, root=Path(config.paths.ledgers) / config.agent)
-    findings, manifests = check_bytes(store)
+    cache = RefreshCache()
+    findings, manifests = check_bytes(store, cache=cache)
     store.manifests = manifests
-    findings.extend(required_findings(store))
+    findings.extend(required_findings(store, cache=cache))
     records = []
     try:
-        anchors = registry(store)
+        anchors = cache.canaries_registry(store)
     except (OSError, ValueError):
         anchors = {}
         findings.append(dict(kind='canaries', reason='Registry missing or invalid'))
     names = set(anchors) | {p.stem for p in store.root.glob('*.jsonl')}
     for name in sorted(names):
-        path = store.root / (name + '.jsonl')
         try:
-            raw = path.read_bytes()
-            header = json.loads(raw.splitlines()[0])
-            if (header.get('kind') != 'ledger_header' or header.get('schema_version') != 8
-                    or header.get('ledger') != name):
+            scanned = cache.ledger(store, name)
+            if scanned.read_error is not None:
+                raise scanned.read_error
+            if not scanned.lines:
+                raise IndexError('Empty ledger')
+            header = scanned.lines[0][2]
+            if (not isinstance(header, dict) or header.get('kind') != 'ledger_header'
+                    or header.get('schema_version') != 8 or header.get('ledger') != name):
                 raise ValueError('Invalid header')
-            records.extend(ledger_rows(path, raw))
+            if scanned.parse_error is not None:
+                raise scanned.parse_error
+            records.extend(scanned.rows)
             if name in anchors:
-                verify(store, path, raw)
+                verify_canaries(anchors[name], scanned.canaries, name)
         except (OSError, ValueError, KeyError, IndexError, AttributeError) as error:
             findings.append(dict(kind='ledger_invalid', ledger=name, reason=str(error)))
     foundation = view(store)

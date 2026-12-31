@@ -21,13 +21,12 @@ def _lines(data):
     return result
 
 
-def skipped_offsets(data):
-    """Validate torn declarations against full original ranges, returning line starts.
+def skipped_offsets_from_lines(lines):
+    """Validate torn declarations against pre-parsed lines, returning line starts.
 
     Repair may have added one newline after the original bytes. No other
     unaccounted suffix and no valid JSON record may be hidden by a declaration.
     """
-    lines = _lines(data)
     by_offset = {offset: (line, record) for offset, line, record in lines}
     skipped = set()
     for declaration_offset, _, record in lines:
@@ -51,6 +50,11 @@ def skipped_offsets(data):
     return skipped
 
 
+def skipped_offsets(data):
+    """Validate torn declarations against full original ranges, returning line starts."""
+    return skipped_offsets_from_lines(_lines(data))
+
+
 def repair(store, phase_hook=None):
     """Repair eligible tails only after nonblocking startup checks.
 
@@ -68,8 +72,8 @@ def repair(store, phase_hook=None):
         if validator is not None:
             validator(path)
         data = path.read_bytes()
-        skipped = skipped_offsets(data)
         lines = _lines(data)
+        skipped = skipped_offsets_from_lines(lines)
         invalid, tail = [], []
         for offset, line, record in lines:
             if offset in skipped:

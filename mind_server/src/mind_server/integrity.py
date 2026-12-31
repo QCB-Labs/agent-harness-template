@@ -33,24 +33,69 @@ def state_file(store, prefix, data):
     return name
 
 
-def check_bytes(store):
+class RefreshCache:
+    """Single-pass per-refresh cache of scanned ledgers and canary registry."""
+    def __init__(self):
+        self.scans = {}
+        self._canaries_loaded = False
+        self._canaries_raw = None
+        self._canaries_parsed = None
+        self._canaries_error = None
+
+    def ledger(self, store, name):
+        scan = self.scans.get(name)
+        if scan is None:
+            from .state import scan_ledger
+            scan = scan_ledger(store.root / (name + '.jsonl'))
+            self.scans[name] = scan
+        return scan
+
+    def _load_canaries(self, store):
+        if not self._canaries_loaded:
+            self._canaries_loaded = True
+            path = Path(store.config.paths.install) / 'canaries.json'
+            try:
+                self._canaries_raw = path.read_bytes()
+                self._canaries_parsed = json.loads(self._canaries_raw)
+            except (OSError, ValueError) as error:
+                self._canaries_error = error
+
+    def canaries_raw(self, store):
+        self._load_canaries(store)
+        if self._canaries_error is not None:
+            return None, None
+        return self._canaries_raw, self._canaries_parsed
+
+    def canaries_registry(self, store):
+        self._load_canaries(store)
+        if self._canaries_error is not None:
+            raise self._canaries_error
+        from .canaries import validate_registry
+        return validate_registry(self._canaries_parsed)
+
+
+def check_bytes(store, cache=None):
+    cache = RefreshCache() if cache is None else cache
     findings, manifests, previous = [], [], None
-    path = store.root / 'manifests.jsonl'
     store.bad_manifest = False
     manifest_bytes = b''
     exact_lines = []
     store.anchor_repair = None
-    if path.exists():
-        try:
-            manifest_bytes = path.read_bytes()
-        except OSError:
+    manifest_scan = cache.ledger(store, 'manifests')
+    if manifest_scan.read_error is not None:
+        if not isinstance(manifest_scan.read_error, FileNotFoundError):
             findings.append(dict(kind='manifest_unreadable'))
             store.bad_manifest = True
-        for index, line in enumerate(manifest_bytes.splitlines(keepends=True)):
+    else:
+        manifest_bytes = manifest_scan.raw
+        from .torn import _BAD
+        from .store import record_id
+        for index, (_, line, row) in enumerate(manifest_scan.lines):
             if index == 0:
                 continue
             try:
-                row = json.loads(line)
+                if row is _BAD or not isinstance(row, dict):
+                    raise ValueError('Invalid manifest JSON')
                 if (row['kind'] != 'manifest' or not isinstance(row['ledgers'], dict)
                         or type(row['wake']) is not int or not isinstance(row['id'], str)
                         or not isinstance(row['canaries'], dict) or not isinstance(row['closing'], dict)
@@ -61,7 +106,6 @@ def check_bytes(store):
                     raise ValueError('Invalid manifest shape')
                 if row['previous'] != previous:
                     findings.append(dict(kind='manifest_chain', line=index))
-                from .store import record_id
                 if row['id'] != record_id(row, 'man_'):
                     findings.append(dict(kind='manifest_id', line=index))
                 if not line.endswith(b'\n'):
@@ -82,16 +126,14 @@ def check_bytes(store):
             findings.append(dict(kind='manifest_anchor', reason='Unreadable anchor names missing manifests'))
         else:
             findings.append(dict(kind='manifest_anchor', reason='The manifests named by the anchor are gone'))
-        from .state import ledger_rows
         sealed = False
         for name in ('observations', 'audit'):
-            try:
-                for row in ledger_rows(store.root / (name + '.jsonl')):
+            scan = cache.ledger(store, name)
+            if scan.read_error is None:
+                for row in scan.rows:
                     content = row.get('content')
                     if (isinstance(content, dict) and content.get('seal')) or row.get('call') == 'checkpoint':
                         sealed = True
-            except (OSError, ValueError):
-                pass
         if sealed:
             findings.append(dict(kind='manifest_missing'))
     if manifests:
@@ -116,21 +158,14 @@ def check_bytes(store):
             else:
                 findings.append(dict(kind='manifest_anchor_missing' if anchor is None else 'manifest_anchor'))
         for name, expected in sorted(latest['ledgers'].items()):
-            path = store.root / (name + '.jsonl')
-            try:
-                data = path.read_bytes()
-                if len(data) < expected['offset']:
-                    findings.append(dict(kind='ledger_short', ledger=name))
-                elif digest(data[:expected['offset']]) != expected['sha256']:
-                    findings.append(dict(kind='prefix_hash', ledger=name))
-            except OSError:
+            scan = cache.ledger(store, name)
+            if scan.read_error is not None:
                 findings.append(dict(kind='ledger_missing', ledger=name))
-        try:
-            registry_bytes = (Path(store.config.paths.install) / 'canaries.json').read_bytes()
-            actual = json.loads(registry_bytes)
-        except (OSError, ValueError):
-            actual = None
-            registry_bytes = None
+            elif len(scan.raw) < expected['offset']:
+                findings.append(dict(kind='ledger_short', ledger=name))
+            elif digest(scan.raw[:expected['offset']]) != expected['sha256']:
+                findings.append(dict(kind='prefix_hash', ledger=name))
+        registry_bytes, actual = cache.canaries_raw(store)
         if actual != latest['canaries']:
             findings.append(dict(kind='canaries', sha256=digest(registry_bytes) if registry_bytes is not None else None))
         # An accepted checkpoint anchors the exact old manifest prefix. Historical
@@ -149,10 +184,12 @@ def check_bytes(store):
                 pass
     if store.anchor_repair is not None and not getattr(store, 'starting', False):
         findings.append(dict(kind='manifest_anchor_pending'))
-    # Seal references must point to a manifest of the same wake.
-    from .state import ledger_rows
-    try:
-        for observation in ledger_rows(store.root / 'observations.jsonl'):
+    # Seal references must point to a manifest of the same wake; hash each blob at most once.
+    obs_scan = cache.ledger(store, 'observations')
+    if obs_scan.read_error is None:
+        checked_blobs = {}
+        manifest_keys = {(m['id'], m['wake']) for m in manifests}
+        for observation in obs_scan.rows:
             content = observation.get('content')
             content = content if isinstance(content, dict) else {}
             ref = content.get('bytes_ref')
@@ -160,25 +197,27 @@ def check_bytes(store):
                 sha = ref.get('sha256', '') if isinstance(ref, dict) else ''
                 if not isinstance(sha, str) or not re.fullmatch(r'[0-9a-f]{64}', sha):
                     findings.append(dict(kind='blob_invalid', observation=observation.get('id')))
-                else:
+                elif sha not in checked_blobs:
                     try:
                         raw = (store.root / 'blobs' / sha).read_bytes()
                         if digest(raw) != sha:
+                            checked_blobs[sha] = 'blob_hash'
                             findings.append(dict(kind='blob_hash', blob=sha))
+                        else:
+                            checked_blobs[sha] = 'ok'
                     except OSError:
+                        checked_blobs[sha] = 'blob_missing'
                         findings.append(dict(kind='blob_missing', blob=sha))
             seal = content.get('seal')
-            if seal and (not isinstance(seal, dict) or not any(
-                    m['id'] == seal.get('manifest') and m['wake'] == seal.get('wake') for m in manifests)):
+            if seal and (not isinstance(seal, dict) or (seal.get('manifest'), seal.get('wake')) not in manifest_keys):
                 findings.append(dict(kind='seal_manifest', observation=observation.get('id')))
-    except (OSError, ValueError):
-        pass  # Parsing failures are classified separately by the caller.
     return findings, manifests
 
 
-def required_findings(store):
+def required_findings(store, cache=None):
     """A required write destination cannot be rebuilt over lost evidence."""
-    from .canaries import registry, verify
+    cache = RefreshCache() if cache is None else cache
+    from .canaries import verify_canaries
     install = Path(store.config.paths.install)
     installed = any((install / name).exists() for name in ('installed.json', 'foundation.json', 'canaries.json'))
     findings = []
@@ -191,12 +230,15 @@ def required_findings(store):
         elif name == 'observations' and path.exists():
             bootstrap = False
             try:
-                lines = path.read_bytes().splitlines(keepends=True)
-                bootstrap = (not store.manifests and len(lines) == 2 and
-                             json.loads(lines[1]).get('kind') == 'canary')
-                anchors = registry(store)
+                scan = cache.ledger(store, name)
+                if scan.read_error is not None:
+                    raise scan.read_error
+                bootstrap = (not store.manifests and len(scan.lines) == 2 and
+                             isinstance(scan.lines[1][2], dict) and
+                             scan.lines[1][2].get('kind') == 'canary')
+                anchors = cache.canaries_registry(store)
                 if name in anchors or not bootstrap:
-                    verify(store, path)
+                    verify_canaries(anchors[name], scan.canaries, name)
             except FileNotFoundError:
                 if not bootstrap:
                     findings.append(dict(kind='required_canary_failed', ledger=name))

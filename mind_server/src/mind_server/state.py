@@ -1,26 +1,41 @@
 """One byte-aware ledger reader and order-independent relationship fold."""
 import json
+from types import SimpleNamespace
 
 
-def ledger_rows(path, data=None, start=0):
-    from .torn import skipped_offsets
-    raw = path.read_bytes() if data is None else data
-    torn = skipped_offsets(raw)
-    lines, offset = [], 0
-    for line in raw.splitlines(keepends=True):
-        try:
-            record = json.loads(line) if line.strip() else None
-        except ValueError:
-            record = None
-        lines.append((offset, line, record))
-        offset += len(line)
+def scan_ledger(path, data=None, start=0):
+    """Read and JSON-parse a ledger in a single pass, collecting rows and canaries."""
+    from .torn import _BAD, _lines, skipped_offsets_from_lines
+    try:
+        raw = path.read_bytes() if data is None else data
+    except OSError as error:
+        return SimpleNamespace(raw=None, lines=[], rows=[], canaries=[], parse_error=None, read_error=error)
+    lines = _lines(raw)
+    canaries = [line for _, line, record in lines if isinstance(record, dict) and record.get('kind') == 'canary']
+    try:
+        torn = skipped_offsets_from_lines(lines)
+    except ValueError as error:
+        return SimpleNamespace(raw=raw, lines=lines, rows=[], canaries=canaries, parse_error=error, read_error=None)
+    rows = []
+    parse_error = None
     for offset, line, record in lines:
         if offset in torn or not line.strip():
             continue
-        if not isinstance(record, dict):
-            raise ValueError(f'invalid ledger line: {path.name} offset {offset}')
+        if record is _BAD or not isinstance(record, dict):
+            parse_error = ValueError(f'invalid ledger line: {path.name} offset {offset}')
+            break
         if offset >= start and record.get('kind') not in ('ledger_header', 'torn', 'canary'):
-            yield record
+            rows.append(record)
+    return SimpleNamespace(raw=raw, lines=lines, rows=rows, canaries=canaries, parse_error=parse_error, read_error=None)
+
+
+def ledger_rows(path, data=None, start=0):
+    scan = scan_ledger(path, data, start=start)
+    if scan.read_error is not None:
+        raise scan.read_error
+    if scan.parse_error is not None:
+        raise scan.parse_error
+    yield from scan.rows
 
 
 def contest_pairs(records):
@@ -53,16 +68,36 @@ def fold(records):
 
 def read_state(store):
     records, links, failed, by_ledger = {}, [], [], {}
-    from .canaries import SEARCHABLE, verify
+    from .canaries import SEARCHABLE, registry, verify_canaries
+    anchors = None
+    anchors_error = None
+    if store.config.layers.L3:
+        try:
+            anchors = registry(store)
+        except (OSError, ValueError) as error:
+            anchors_error = error
     names = set(SEARCHABLE) | {'links', 'events'} | {p.stem for p in store.root.glob('*.jsonl') if p.stem != 'audit'}
     for name in sorted(names):
         path = store.root / (name + '.jsonl')
         try:
-            store._validate_header(path)
-            data = path.read_bytes()
-            rows = list(ledger_rows(path, data))
+            scan = scan_ledger(path)
+            if scan.read_error is not None:
+                raise scan.read_error
+            if not scan.lines:
+                raise ValueError(f'invalid ledger header: {path.name}')
+            header = scan.lines[0][2]
+            if isinstance(header, dict) and type(header.get('schema_version')) is int and header['schema_version'] != 8:
+                raise ValueError(f'unsupported schema_version: {path.name}')
+            if (not isinstance(header, dict) or header.get('kind') != 'ledger_header' or header.get('schema_version') != 8
+                    or header.get('ledger') != path.stem):
+                raise ValueError(f'invalid ledger header: {path.name}')
+            if scan.parse_error is not None:
+                raise scan.parse_error
+            rows = scan.rows
             if name in SEARCHABLE and store.config.layers.L3:
-                verify(store, path, data)
+                if anchors_error is not None:
+                    raise anchors_error
+                verify_canaries(anchors[name], scan.canaries, name)
         except (OSError, ValueError, KeyError):
             failed.append(name)
             continue

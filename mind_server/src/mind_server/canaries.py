@@ -11,13 +11,16 @@ SEARCHABLE = ('observations', 'percepts', 'episodes', 'beliefs', 'rulings',
               'threads', 'commitments', 'refusals')
 
 
-def registry(store):
-    path = Path(store.config.paths.install) / 'canaries.json'
-    data = json.loads(path.read_text(encoding='utf-8'))
+def validate_registry(data):
     if not isinstance(data, dict) or any(not isinstance(k, str) or not isinstance(v, str)
                                          or len(v) != 64 for k, v in data.items()):
         raise ValueError('Invalid canary registry')
     return data
+
+
+def registry(store):
+    path = Path(store.config.paths.install) / 'canaries.json'
+    return validate_registry(json.loads(path.read_text(encoding='utf-8')))
 
 
 def registered(store, name):
@@ -69,6 +72,11 @@ def initialize(store):
                 save(store, data)
 
 
+def verify_canaries(expected, canaries, name):
+    if len(canaries) != 1 or hashlib.sha256(canaries[0]).hexdigest() != expected:
+        raise ValueError('Canary missing or changed: ' + name)
+
+
 def verify(store, path, data=None):
     expected = registry(store)[path.stem]
     lines = (path.read_bytes() if data is None else data).splitlines(keepends=True)
@@ -79,5 +87,4 @@ def verify(store, path, data=None):
                 found.append(line)
         except (ValueError, AttributeError):
             pass
-    if len(found) != 1 or hashlib.sha256(found[0]).hexdigest() != expected:
-        raise ValueError('Canary missing or changed: ' + path.stem)
+    verify_canaries(expected, found, path.stem)

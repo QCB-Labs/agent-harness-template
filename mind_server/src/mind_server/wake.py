@@ -99,18 +99,24 @@ def accept_findings(store):
                        ledgers=snapshot(store, strict=True), auxiliary=auxiliary(store)))
 
 
-def authorized(store, findings=None):
+def authorized(store, findings=None, cache=None):
     if not getattr(store, 'accepted', None):
         return False
     data = store.acceptance_record
     try:
         for name, entry in data['ledgers'].items():
-            raw = (store.root / (name + '.jsonl')).read_bytes()
+            if cache is not None:
+                scan = cache.ledger(store, name)
+                if scan.read_error is not None:
+                    raise scan.read_error
+                raw = scan.raw
+            else:
+                raw = (store.root / (name + '.jsonl')).read_bytes()
             if len(raw) < entry['offset'] or digest(raw[:entry['offset']]) != entry['sha256']:
                 raise ValueError('Accepted prefix changed')
         if auxiliary(store) != store.acceptance_auxiliary:
             raise ValueError('Accepted auxiliary bytes changed')
-        current = check_bytes(store)[0] if findings is None else findings
+        current = check_bytes(store, cache=cache)[0] if findings is None else findings
         allowed = data['findings']
         for finding in current:
             plain = {k: v for k, v in finding.items() if k not in ('status', 'accepted')}
@@ -139,32 +145,37 @@ def registration_findings(store, manifests):
 
 
 def refresh(store):
-    from .integrity import required_findings
+    from .integrity import RefreshCache, required_findings
     from .sealing import closing_plans
-    findings, manifests = check_bytes(store)
+    cache = RefreshCache()
+    findings, manifests = check_bytes(store, cache=cache)
     store.manifests = manifests
     _, invalid_closings = closing_plans(store)
     invalid_metadata = invalid_closings + registration_findings(store, manifests)
     if invalid_metadata:
         findings.extend(invalid_metadata)
         store.integrity_failed = True
-    required = required_findings(store)
+    required = required_findings(store, cache=cache)
     findings.extend(required)
     if required:
         store.integrity_failed = True
-    try:
-        for path in store.root.glob('*.jsonl'):
-            list(ledger_rows(path))
-    except (ValueError, OSError):
-        findings.append(dict(kind='parse_failure', reason='Ledger parsing failed'))
-        store.integrity_failed = True
-    from .canaries import registry, verify
+    for path in sorted(store.root.glob('*.jsonl')):
+        scan = cache.ledger(store, path.stem)
+        if scan.read_error is not None or scan.parse_error is not None:
+            findings.append(dict(kind='parse_failure', reason='Ledger parsing failed'))
+            store.integrity_failed = True
+            break
+    from .canaries import verify_canaries
     if store.config.layers.L3:
         try:
-            for name in registry(store):
+            anchors = cache.canaries_registry(store)
+            for name in anchors:
                 if name not in ('audit', 'manifests'):
                     try:
-                        verify(store, store.root / (name + '.jsonl'))
+                        scan = cache.ledger(store, name)
+                        if scan.read_error is not None:
+                            raise scan.read_error
+                        verify_canaries(anchors[name], scan.canaries, name)
                     except (OSError, ValueError, KeyError):
                         findings.append(dict(kind='canary_failed', ledger=name))
         except (OSError, ValueError):
@@ -173,11 +184,15 @@ def refresh(store):
     if foundation['error']:
         findings.append(dict(kind='foundation', reason=foundation['error'],
                              sha256=foundation['sha256'], path=store.config.foundation.path))
-    if getattr(store, 'accepted', None) and not authorized(store, findings):
+    if getattr(store, 'accepted', None) and not authorized(store, findings, cache=cache):
         store.accepted = None
     store.integrity_findings = findings
     if not store.integrity_failed and not findings and hasattr(store, 'record_file_stats'):
         store.record_file_stats()
+        file_cache = getattr(store, '_file_cache', None)
+        if file_cache is not None:
+            from .store import stat_key
+            file_cache['manifests'] = (stat_key(store.root / 'manifests.jsonl'), list(manifests))
     return findings
 
 
