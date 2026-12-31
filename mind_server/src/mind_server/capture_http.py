@@ -183,28 +183,40 @@ def install(server):
         return RawJSONResponse(bounded(data, server.config.limits.answer_bytes), **kwargs)
     server.capture_pending = {}
 
-    def refusal(store, path, failure, body):
+    def refusal_payload(store, path, failure, body):
         result, identifier = store.refusal(path, failure)
         store.audit(dict(at=utc_now(), call=path, input=body, output=result, landed=[], refused=[identifier]))
-        return JSONResponse(result, status_code=403 if failure.check in ('ingest_not_allowed', 'wrong_server') else 400)
+        return result, (403 if failure.check in ('ingest_not_allowed', 'wrong_server') else 400)
 
     for path in ('/ingest', '/wake'):
         def endpoint_for(path):
             async def endpoint(request):
                 store = server.store
                 from urllib.parse import unquote
+                authorization = request.headers.get('authorization')
                 capture_conversation = request.headers.get('x-mind-capture-conversation')
                 if capture_conversation is not None:
                     capture_conversation = unquote(capture_conversation)
-                with store.lock:
-                    key = authenticate(store, request.headers.get('authorization'))
-                    if key is None:
-                        server.sessions.audit_refusal('unauthenticated')
-                        return JSONResponse({'failed_check': 'unauthenticated'}, status_code=401)
-                    if blocked(store) if path == '/wake' else not store.verify_fast():
-                        return JSONResponse({'failed_check':'writer_unhealthy' if getattr(store,'unhealthy',False) else 'integrity_failed'}, status_code=503)
-                    registration = mapping(store).get(capture_conversation) if capture_conversation is not None else None
-                    admitted_wake = registration['wake'] if registration else store.config.session.wake
+
+                def pre_check():
+                    with store.lock:
+                        key = authenticate(store, authorization)
+                        if key is None:
+                            return 'unauthenticated', None, None
+                        if blocked(store) if path == '/wake' else not store.verify_fast():
+                            return 'blocked', ('writer_unhealthy' if getattr(store, 'unhealthy', False) else 'integrity_failed'), None
+                        registration = mapping(store).get(capture_conversation) if capture_conversation is not None else None
+                        admitted_wake = registration['wake'] if registration else store.config.session.wake
+                        return 'ok', key, admitted_wake
+
+                state, value, admitted_wake = await asyncio.to_thread(pre_check)
+                if state == 'unauthenticated':
+                    await asyncio.to_thread(server.sessions.audit_refusal, 'unauthenticated')
+                    return JSONResponse({'failed_check': 'unauthenticated'}, status_code=401)
+                if state == 'blocked':
+                    return JSONResponse({'failed_check': value}, status_code=503)
+                key = value
+
                 pending = asyncio.get_running_loop().create_future()
                 if path == '/ingest':
                     server.capture_pending[pending] = admitted_wake
@@ -221,45 +233,63 @@ def install(server):
                     except TimeoutError:
                         return JSONResponse({'failed_check': 'capture_timeout'}, status_code=408)
                     except ValueError:
-                        with store.lock:
-                            if authenticate(store, request.headers.get('authorization')) != key:
-                                server.sessions.audit_refusal('unauthenticated')
-                                return JSONResponse({'failed_check':'unauthenticated'}, status_code=401)
-                            if blocked(store) if path == '/wake' else not store.verify_fast():
-                                return JSONResponse({'failed_check':'writer_unhealthy' if store.unhealthy else 'integrity_failed'}, status_code=503)
-                            return refusal(store, path, Refused('schema', 'Invalid JSON.'), None)
-                    with store.lock:
-                        if authenticate(store, request.headers.get('authorization')) != key:
-                            server.sessions.audit_refusal('unauthenticated')
+                        def invalid_json():
+                            with store.lock:
+                                if authenticate(store, authorization) != key:
+                                    return 'unauthenticated', None, 401
+                                if blocked(store) if path == '/wake' else not store.verify_fast():
+                                    return 'response', {'failed_check': 'writer_unhealthy' if store.unhealthy else 'integrity_failed'}, 503
+                                payload, code = refusal_payload(store, path, Refused('schema', 'Invalid JSON.'), None)
+                                return 'response', payload, code
+                        outcome, payload, code = await asyncio.to_thread(invalid_json)
+                        if outcome == 'unauthenticated':
+                            await asyncio.to_thread(server.sessions.audit_refusal, 'unauthenticated')
                             return JSONResponse({'failed_check': 'unauthenticated'}, status_code=401)
-                        if blocked(store) if path == '/wake' else not store.verify_fast():
-                            return JSONResponse({'failed_check': 'writer_unhealthy' if store.unhealthy else 'integrity_failed'}, status_code=503)
-                        if not isinstance(body, dict) or 'key' in body:
-                            return refusal(store, path, Refused('schema', 'Expected an object without key.'), None)
-                        target = body.pop('server_id', None)
-                        if target != server.sessions.server_id:
-                            return refusal(store, path, Refused('wrong_server', 'Capture requires this installation server_id.'), None)
-                        if path == '/ingest':
-                            event = body.get('event')
-                            if capture_conversation is not None and (
-                                    not isinstance(event, dict) or event.get('conversation') != capture_conversation):
-                                return refusal(store, path, Refused('wrong_conversation', 'Capture conversation does not match.'), None)
-                            from .observations import ingest
+                        return JSONResponse(payload, status_code=code)
+
+                    def process_body():
+                        with store.lock:
+                            if authenticate(store, authorization) != key:
+                                return 'unauthenticated', None, 401
+                            if blocked(store) if path == '/wake' else not store.verify_fast():
+                                return 'response', {'failed_check': 'writer_unhealthy' if store.unhealthy else 'integrity_failed'}, 503
+                            if not isinstance(body, dict) or 'key' in body:
+                                payload, code = refusal_payload(store, path, Refused('schema', 'Expected an object without key.'), None)
+                                return 'response', payload, code
+                            target = body.pop('server_id', None)
+                            if target != server.sessions.server_id:
+                                payload, code = refusal_payload(store, path, Refused('wrong_server', 'Capture requires this installation server_id.'), None)
+                                return 'response', payload, code
+                            if path == '/ingest':
+                                event = body.get('event')
+                                if capture_conversation is not None and (
+                                        not isinstance(event, dict) or event.get('conversation') != capture_conversation):
+                                    payload, code = refusal_payload(store, path, Refused('wrong_conversation', 'Capture conversation does not match.'), None)
+                                    return 'response', payload, code
+                                from .observations import ingest
+                                try:
+                                    with store.verified_capture():
+                                        result = ingest(store, key=key, **body)
+                                except TypeError:
+                                    payload, code = refusal_payload(store, path, Refused('schema', 'Unexpected or missing fields.'), body)
+                                    return 'response', payload, code
+                                except Refused as error:
+                                    result = error.response
+                                    return 'response', result, (403 if error.check in ('ingest_not_allowed', 'no_self_capture') else 400)
+                                return 'response', result, 200
                             try:
-                                with store.verified_capture():
-                                    result = ingest(store, key=key, **body)
-                            except TypeError:
-                                return refusal(store, path, Refused('schema', 'Unexpected or missing fields.'), body)
+                                result = register(store, key, body)
                             except Refused as error:
-                                result = error.response
-                                return JSONResponse(result, status_code=403 if error.check in ('ingest_not_allowed', 'no_self_capture') else 400)
-                            return JSONResponse(result)
-                        try:
-                            result = register(store, key, body)
-                        except Refused as error:
-                            return refusal(store, path, error, body)
-                        store.audit(dict(at=utc_now(), call=path, input=body, output=result, landed=[], refused=[]))
-                        return JSONResponse(result)
+                                payload, code = refusal_payload(store, path, error, body)
+                                return 'response', payload, code
+                            store.audit(dict(at=utc_now(), call=path, input=body, output=result, landed=[], refused=[]))
+                            return 'response', result, 200
+
+                    outcome, payload, code = await asyncio.to_thread(process_body)
+                    if outcome == 'unauthenticated':
+                        await asyncio.to_thread(server.sessions.audit_refusal, 'unauthenticated')
+                        return JSONResponse({'failed_check': 'unauthenticated'}, status_code=401)
+                    return JSONResponse(payload, status_code=code)
                 except OSError:
                     if getattr(store, 'unhealthy', False):
                         return JSONResponse({'failed_check':'writer_unhealthy'}, status_code=503)

@@ -1,4 +1,5 @@
 """Loopback MCP interface. Operator state is never exposed as a resource."""
+import asyncio
 import json
 from typing import Literal
 from pathlib import Path
@@ -121,16 +122,18 @@ class MindServer(FastMCP):
         from urllib.parse import unquote
         return unquote(request.headers.get('x-mind-conversation', '')) if request is not None else None
 
-    def _check_resource_conversation(self):
-        bound = self._request_conversation()
+    def _check_resource_conversation(self, bound=None):
+        if bound is None:
+            bound = self._request_conversation()
         if bound is not None and not self.store.integrity_failed:
-            from .capture_http import mapping
-            from .sealing import manifests
-            registrations = mapping(self.store)
-            session = self.config.session
-            if registrations and (bound != session.session or bound not in registrations
-                                  or any(m['wake'] == session.wake for m in manifests(self.store))):
-                raise ValueError('Resource request does not belong to the current conversation.')
+            with self.store.lock:
+                from .capture_http import mapping
+                from .sealing import manifests
+                registrations = mapping(self.store)
+                session = self.config.session
+                if registrations and (bound != session.session or bound not in registrations
+                                      or any(m['wake'] == session.wake for m in manifests(self.store))):
+                    raise ValueError('Resource request does not belong to the current conversation.')
 
     async def _transport_call(self, name, arguments):
         from .auth import conversation
@@ -254,19 +257,25 @@ class MindServer(FastMCP):
             return dict(manifest=rows[-1] if rows else None, check=getattr(self.store, 'wake_check', None))
         return self._integrity_resource('mind://manifest', reader)
 
-    def _manifest_text(self) -> str:
-        self._check_resource_conversation()
-        from .budgets import serialize
-        return serialize(self.manifest())
+    async def _manifest_text(self) -> str:
+        bound = self._request_conversation()
+        def run():
+            self._check_resource_conversation(bound)
+            from .budgets import serialize
+            return serialize(self.manifest())
+        return await asyncio.to_thread(run)
 
     def foundation(self) -> dict:
         from .foundation import view
         return self._integrity_resource('mind://foundation', lambda: view(self.store))
 
-    def _foundation_text(self) -> str:
-        self._check_resource_conversation()
-        from .budgets import serialize
-        return serialize(self.foundation())
+    async def _foundation_text(self) -> str:
+        bound = self._request_conversation()
+        def run():
+            self._check_resource_conversation(bound)
+            from .budgets import serialize
+            return serialize(self.foundation())
+        return await asyncio.to_thread(run)
 
     def _integrity_resource(self, name, reader):
         from .wake import refresh
@@ -294,15 +303,21 @@ class MindServer(FastMCP):
         from .budgets import bounded
         return bounded(result, self.config.limits.answer_bytes)
 
-    def _threads_text(self) -> str:
-        self._check_resource_conversation()
-        from .budgets import serialize
-        return serialize(self.open_threads())
+    async def _threads_text(self) -> str:
+        bound = self._request_conversation()
+        def run():
+            self._check_resource_conversation(bound)
+            from .budgets import serialize
+            return serialize(self.open_threads())
+        return await asyncio.to_thread(run)
 
-    def _commitments_text(self) -> str:
-        self._check_resource_conversation()
-        from .budgets import serialize
-        return serialize(self.open_commitments())
+    async def _commitments_text(self) -> str:
+        bound = self._request_conversation()
+        def run():
+            self._check_resource_conversation(bound)
+            from .budgets import serialize
+            return serialize(self.open_commitments())
+        return await asyncio.to_thread(run)
 
     def _open_resource(self, kind):
         from .wake import refresh
@@ -341,87 +356,102 @@ class MindServer(FastMCP):
         def wrong_conversation():
             if bound is None or self.store.integrity_failed:
                 return False
-            from .capture_http import mapping
-            from .sealing import manifests
-            registrations = mapping(self.store)
-            return bool(registrations) and (
-                bound != current or current not in registrations
-                or (name != 'seal' and any(m['wake'] == wake for m in manifests(self.store))))
+            with self.store.lock:
+                from .capture_http import mapping
+                from .sealing import manifests
+                registrations = mapping(self.store)
+                return bool(registrations) and (
+                    bound != current or current not in registrations
+                    or (name != 'seal' and any(m['wake'] == wake for m in manifests(self.store))))
         def sealed():
-            from .sealing import manifests
-            return (bound is not None and bound == current and name != 'seal'
-                    and any(m['wake'] == wake for m in manifests(self.store)))
-        if wrong_conversation():
-            if sealed():  # rehearsal 3: the right conversation, after its seal
-                return dict(refused=True, failed_check='wake_sealed',
-                            reason='This wake is sealed; a new wake starts in a new conversation.')
-            return dict(refused=True, failed_check='wrong_conversation')
+            with self.store.lock:
+                from .sealing import manifests
+                return (bound is not None and bound == current and name != 'seal'
+                        and any(m['wake'] == wake for m in manifests(self.store)))
+        def pre_conversation_check():
+            if wrong_conversation():
+                if sealed():  # rehearsal 3: the right conversation, after its seal
+                    return dict(refused=True, failed_check='wake_sealed',
+                                reason='This wake is sealed; a new wake starts in a new conversation.')
+                return dict(refused=True, failed_check='wrong_conversation')
+            return None
+        pre_error = await asyncio.to_thread(pre_conversation_check)
+        if pre_error is not None:
+            return pre_error
         if not self.sessions.live(caller):
             return dict(refused=True, failed_check='unauthenticated')
         if name in ('seal', 'whoami'):
             from .capture_http import wait_for_capture
             await wait_for_capture(self, wake)
         tools = {tool.name: tool for tool in await self.list_tools()}
-        # No await from this check through the synchronous write and its audit.
-        if bound is not None and ((wake, current) != (self.config.session.wake, self.config.session.session)
-                                  or wrong_conversation()):
-            return dict(refused=True, failed_check='wrong_conversation')
-        if not self.sessions.live(caller):
-            return dict(refused=True, failed_check='unauthenticated')
-        if self.store.unhealthy:
-            if name == 'whoami':
-                return self.whoami()
-            return dict(refused=True, failed_check='writer_unhealthy', reason='Restart after durable recovery before writing.')
-        from .wake import refresh, soft
-        with self.store.lock:
-            refresh(self.store)
-        if self.store.integrity_failed:
-            if name == 'whoami':
-                return self.whoami()
-            return dict(refused=True, failed_check='integrity_failed',
-                        reason='Ledger parsing failed; operator repair required.',
-                        what_would_pass='Repair or restore the ledgers and restart.')
-        if soft(self.store) and name in ('observe','propose','link','resolve','thread_close','commitment_close','seal'):
-            result = dict(refused=True, failed_check='integrity_failed', reason='Repair integrity findings first.')
-            self.store.audit(dict(at=utc_now(), call=name, input=arguments, output=result, landed=[], refused=[]))
-            return result
-        landed, refused = [], []
-        try:
-            if name not in tools:
-                raise Refused('unknown_tool', 'This tool is not available.')
-            if name in ('propose', 'resolve', 'thread_close', 'commitment_close', 'link') and not self.config.layers.L2:
-                raise Refused('layer_disabled', 'L2 writes are disabled.')
-            schema = dict(tools[name].inputSchema, additionalProperties=False)
-            validate(arguments, schema)
-            if name == 'link':
-                from .associations import link
-                result = link(self.store, arguments['from'], arguments['to'], arguments.get('type'), arguments['reason'])
-            elif name == 'seal':
-                from .sealing import seal
-                result = seal(self.store, **arguments, landed=landed)
-            else:
-                result = getattr(self, name)(**arguments)
-            if name == 'whoami':
-                landed.extend(getattr(self.store, 'check_landed', []))
-                self.store.check_landed = []
-            if name == 'recall' and 'null_token' in result:
-                landed.append(self.store.issued_tokens[result['null_token']]['id'])
-            if name == 'link' and not result.get('duplicate'):
-                landed.append(result['id'])
-            if name in ['observe', 'propose', 'resolve', 'thread_close', 'commitment_close']:
-                landed.append(result['id'])
-                if name == 'propose':
-                    landed.extend(link['id'] for link in all_records(self.store)[1] if link['from'] == result['id'])
-        except ValidationError as error:
-            result, identifier = self.store.refusal(name, Refused('schema', schema_reason(error, arguments, schema)))
-            refused.append(identifier)
-        except Refused as error:
-            from .wake import soft
-            if soft(self.store):
-                result = dict(refused=True, failed_check=error.check, reason=error.reason)
-            else:
-                result, identifier = self.store.refusal(name, error)
+
+        def execute_sync():
+            # No await from this check through the synchronous write and its audit.
+            if bound is not None and ((wake, current) != (self.config.session.wake, self.config.session.session)
+                                      or wrong_conversation()):
+                return dict(refused=True, failed_check='wrong_conversation')
+            if not self.sessions.live(caller):
+                return dict(refused=True, failed_check='unauthenticated')
+            if self.store.unhealthy:
+                if name == 'whoami':
+                    return self.whoami()
+                return dict(refused=True, failed_check='writer_unhealthy', reason='Restart after durable recovery before writing.')
+            from .wake import refresh, soft
+            with self.store.lock:
+                refresh(self.store)
+            if self.store.integrity_failed:
+                if name == 'whoami':
+                    return self.whoami()
+                return dict(refused=True, failed_check='integrity_failed',
+                            reason='Ledger parsing failed; operator repair required.',
+                            what_would_pass='Repair or restore the ledgers and restart.')
+            if soft(self.store) and name in ('observe','propose','link','resolve','thread_close','commitment_close','seal'):
+                result = dict(refused=True, failed_check='integrity_failed', reason='Repair integrity findings first.')
+                self.store.audit(dict(at=utc_now(), call=name, input=arguments, output=result, landed=[], refused=[]))
+                return result
+            landed, refused = [], []
+            try:
+                if name not in tools:
+                    raise Refused('unknown_tool', 'This tool is not available.')
+                if name in ('propose', 'resolve', 'thread_close', 'commitment_close', 'link') and not self.config.layers.L2:
+                    raise Refused('layer_disabled', 'L2 writes are disabled.')
+                schema = dict(tools[name].inputSchema, additionalProperties=False)
+                validate(arguments, schema)
+                if name == 'link':
+                    from .associations import link
+                    result = link(self.store, arguments['from'], arguments['to'], arguments.get('type'), arguments['reason'])
+                elif name == 'seal':
+                    from .sealing import seal
+                    result = seal(self.store, **arguments, landed=landed)
+                elif name == 'whoami':
+                    with self.store.lock:
+                        result = self.whoami()
+                        landed.extend(getattr(self.store, 'check_landed', []))
+                        self.store.check_landed = []
+                else:
+                    result = getattr(self, name)(**arguments)
+                if name == 'recall' and 'null_token' in result:
+                    with self.store.lock:
+                        landed.append(self.store.issued_tokens[result['null_token']]['id'])
+                if name == 'link' and not result.get('duplicate'):
+                    landed.append(result['id'])
+                if name in ['observe', 'propose', 'resolve', 'thread_close', 'commitment_close']:
+                    landed.append(result['id'])
+                    if name == 'propose':
+                        with self.store.lock:
+                            landed.extend(link['id'] for link in all_records(self.store)[1] if link['from'] == result['id'])
+            except ValidationError as error:
+                result, identifier = self.store.refusal(name, Refused('schema', schema_reason(error, arguments, schema)))
                 refused.append(identifier)
-        self.store.audit({'at': utc_now(), 'call': name, 'input': arguments,
-                          'output': result, 'landed': landed, 'refused': refused})
-        return result
+            except Refused as error:
+                from .wake import soft
+                if soft(self.store):
+                    result = dict(refused=True, failed_check=error.check, reason=error.reason)
+                else:
+                    result, identifier = self.store.refusal(name, error)
+                    refused.append(identifier)
+            self.store.audit({'at': utc_now(), 'call': name, 'input': arguments,
+                              'output': result, 'landed': landed, 'refused': refused})
+            return result
+
+        return await asyncio.to_thread(execute_sync)
