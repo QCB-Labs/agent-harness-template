@@ -1,0 +1,26 @@
+{
+  "source": "Brief 75 scratch probe-conversation copy, 10 Dec 2026",
+  "normalization": "Only local user path prefix in JSON values becomes C:/fixture; result output.txt files are byte-for-byte copies. JSON is serialized compactly.",
+  "files": [
+    {
+      "file": "logs/transcript.jsonl",
+      "original_sha256": "11c900e0f63d3e3ec93af1f4946900231ce375b32894442a948b939c4a6d86a9",
+      "fixture_sha256": "05704109827fba71389db0894dc6f832c5324646fb4d2bfd43abe11a5b124b11"
+    },
+    {
+      "file": "logs/transcript_full.jsonl",
+      "original_sha256": "fdbc32b62dc60e7b5dd57fa0df2d6c26ce3ac27dda4208d53f20b6e677c7a400",
+      "fixture_sha256": "639f5ee082fe0e719be645389b3c2ede265c29bd01607e7eaf572454541f33db"
+    },
+    {
+      "file": "logs/chunks/transcript/00000000.jsonl",
+      "original_sha256": "11c900e0f63d3e3ec93af1f4946900231ce375b32894442a948b939c4a6d86a9",
+      "fixture_sha256": "05704109827fba71389db0894dc6f832c5324646fb4d2bfd43abe11a5b124b11"
+    },
+    {
+      "file": "logs/chunks/transcript_full/00000000.jsonl",
+      "original_sha256": "fdbc32b62dc60e7b5dd57fa0df2d6c26ce3ac27dda4208d53f20b6e677c7a400",
+      "fixture_sha256": "639f5ee082fe0e719be645389b3c2ede265c29bd01607e7eaf572454541f33db"
+    }
+  ]
+}
