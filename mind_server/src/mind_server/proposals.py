@@ -49,7 +49,11 @@ def prepare(store, kind, record, *, _return_state=False):
     if kind == 'thread' or is_absence:
         record.setdefault('derived_from', [])
     content_keys = ({'thread':['question','closes_when','default_if_untouched'], 'commitment':['to','what','by','evidence_of_done']}.get(kind) or ([body, 'reason'] if kind == 'ruling' else [body]))
-    properties = {'domain':{'type':'array','items':{'enum':list(Domain.__args__)}},
+    domains = record.get('domain')
+    if isinstance(domains, list) and any(isinstance(d, str) and d not in store.config.domains for d in domains):
+        # Name the allowed values: the agent guessed site names twice a wake (1 Jan 2027).
+        raise Refused('schema', 'Unknown domain. Allowed: ' + ', '.join(store.config.domains) + '.')
+    properties = {'domain':{'type':'array','items':{'enum':list(store.config.domains)}},
                   'derived_from':{'type':'array','items':REFERENCE}, 'provenance':provenance,
                   'content':{'type':'object', 'properties':{k:{'type':'string'} for k in content_keys},
                              'required':([] if kind == 'thread' else content_keys), 'additionalProperties':False}, 'claim_type':{'enum':['positive', 'absence']}, 'null_token':{'type':'string'}}

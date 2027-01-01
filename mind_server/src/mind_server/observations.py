@@ -46,8 +46,8 @@ def _write_observation(store, *, channel, source, raw=None, bytes_ref=None, doma
     entry = config.channels.get(channel)
     memory = channel.startswith('tool:') and channel[5:] in config.memory_tools
     domains = domain if domain is not None else (entry.domain if entry else ['system'])
-    if not isinstance(domains, list) or any(item not in Domain.__args__ for item in domains):
-        raise Refused('schema', 'Invalid domain list.')
+    if not isinstance(domains, list) or any(item not in config.domains for item in domains):
+        raise Refused('schema', 'Invalid domain list. Allowed: ' + ', '.join(config.domains) + '.')
     if status == "missing_result":
         content = {"missing": True}
     elif raw is not None:

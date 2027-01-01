@@ -7,6 +7,8 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from typing import Literal
 
 Domain = Literal['world', 'social', 'spatial', 'self', 'task', 'system']
+# An install may add its own domains, such as the worlds its agent lives in (1 Jan 2027).
+BASE_DOMAINS = Domain.__args__
 
 
 class Strict(BaseModel):
@@ -57,7 +59,7 @@ class Limits(Strict):
 
 
 class Channel(Strict):
-    domain: list[Domain]
+    domain: list[str]
     own: bool
 
 
@@ -104,11 +106,25 @@ class Config(Strict):
     limits: Limits
     channels: dict[str, Channel]
     ingest: Ingest
+    extra_domains: list[str] = Field(default_factory=list)
+
+    @property
+    def domains(self) -> tuple[str, ...]:
+        return BASE_DOMAINS + tuple(self.extra_domains)
 
     @model_validator(mode='after')
     def safe_names_and_channels(self):
         if not re.fullmatch(r'[A-Za-z0-9_-]+', self.agent):
             raise ValueError('agent must be a single safe directory name')
+        for extra in self.extra_domains:
+            if not re.fullmatch(r'[a-z][a-z0-9_]{0,31}', extra) or extra in BASE_DOMAINS:
+                raise ValueError(f'extra domain {extra!r} must be a new lower-case name')
+        if len(set(self.extra_domains)) != len(self.extra_domains):
+            raise ValueError('extra domains must not repeat')
+        for name, channel in self.channels.items():
+            unknown = [d for d in channel.domain if d not in self.domains]
+            if unknown:
+                raise ValueError(f'channel {name} names unknown domains {unknown}')
         for name in ('model_report', 'memory', *('tool:' + t for t in self.memory_tools)):
             if name in self.channels and self.channels[name].own:
                 raise ValueError(f'{name} must set own: false; its observations are external')

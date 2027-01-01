@@ -161,12 +161,13 @@ class MindServer(FastMCP):
         return seal(self.store, keep, learned, not_owed, checked, emergency)
 
     def observe(self, raw: str | None = None, bytes_ref: BytesRef | None = None,
-                domain: list[Domain] | None = None) -> dict:
+                domain: list[str] | None = None) -> dict:
         return write_observation(self.store, channel='model_report', source={'kind': 'unknown', 'id': self.config.session.session},
                       raw=raw, bytes_ref=bytes_ref, domain=domain)
 
     def propose(self, kind: Kind, record: dict) -> dict:
         """Record a percept citing observations, then a belief citing percepts.
+        domain is one or more of the domains whoami lists (a set: several may apply).
         mind.propose(kind="percept", record={"domain":["world"], "derived_from":["<observation id>"], "provenance":{"type":"interpretation", "source":{"kind":"self"}}, "content":{"reading":"What I take it to say"}})
         mind.propose(kind="belief", record={"domain":["world"], "derived_from":["<percept id>"], "provenance":{"type":"inference", "source":{"kind":"self"}}, "content":{"statement":"What follows"}})
         For absence, first recall the exact query; use its returned null_token and scope:
@@ -228,6 +229,7 @@ class MindServer(FastMCP):
         result['writer_healthy'] = not self.store.unhealthy
         result['auth_refusals_suppressed'] = self.sessions.suppressed
         result['server_id'] = self.sessions.server_id
+        result['domains'] = list(self.config.domains)
         return result
 
     def resolve(self, winner: str, loser: str, reason: str) -> dict:

@@ -28,7 +28,7 @@ def test_identity_clock_and_hidden_flags(config):
     from datetime import datetime, timezone
     before = datetime.now(timezone.utc)
     result = server.whoami()
-    assert set(result) == {'agent', 'session', 'wake', 'clock', 'findings', 'passed', 'auth_refusals_suppressed', 'writer_healthy', 'server_id'}
+    assert set(result) == {'agent', 'session', 'wake', 'clock', 'findings', 'passed', 'auth_refusals_suppressed', 'writer_healthy', 'server_id', 'domains'}
     assert (result['agent'], result['session'], result['wake']) == (config.agent, config.session.session, config.session.wake)
     assert before <= datetime.fromisoformat(result['clock']) <= datetime.now(timezone.utc)
     assert json.loads(server.audit_path.read_text().splitlines()[-1])['startup'] == config.layers.model_dump()
@@ -96,7 +96,7 @@ async def test_installed_wheel_http(tmp_path, config_path):
                     assert not answer.isError
                     identity = answer.structuredContent
                     assert identity['agent'] == data['agent']
-                    assert set(identity) == {'agent', 'session', 'wake', 'clock', 'findings', 'passed', 'auth_refusals_suppressed', 'writer_healthy', 'server_id'}
+                    assert set(identity) == {'agent', 'session', 'wake', 'clock', 'findings', 'passed', 'auth_refusals_suppressed', 'writer_healthy', 'server_id', 'domains'}
             installed = subprocess.run([*isolated, load_installed + 'import mind_server; print(mind_server.__path__[0])'],
                                        stdin=subprocess.DEVNULL, capture_output=True, text=True, check=True, env=installed_env)
             root = Path(installed.stdout.strip())
